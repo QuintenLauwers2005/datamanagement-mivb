@@ -1,54 +1,77 @@
--- Objectrechten per rol volgens least privilege 
--- mogelijk via View in plaats van rechtstreeks op tabellen
-
--- zonder recht -> ORA-00942 (het object lijkt niet te bestaan)
--- wel SELECT, maar geen UPDATE
+-- =====================================================================
+-- 09_grants.sql
+-- Uit te voeren als MIVB (connectie "MIVB project"), NA 08, als script (F5)
+--
+-- De rollen uit 08 mogen nu inloggen, maar zien nog niks. Hier geven we
+-- elke rol precies wat ze nodig heeft, en niets meer (least privilege).
+-- Dat moet als MIVB, want hij is de eigenaar van de tabellen en views.
+--
+-- * Waar het kan, geven we rechten op een view in plaats van op de tabel.
+--   Zo zie je enkel wat de view toont.
+-- * Geen recht op iets? Dan krijg je ORA-00942: Oracle doet alsof de
+--   tabel niet eens bestaat.
+-- * Enkel SELECT? Dan kan je lezen, maar krijg je een fout bij een UPDATE.
+-- =====================================================================
 
 -- ---------------------------------------------------------------------
--- 1. app_publiek  (reisinfo-app)
+-- 1. app_publiek (de reisinfo-app)
 -- ---------------------------------------------------------------------
 
--- Vertrekken & storingen alleen via views
+-- Vertrekken en storingen enkel via de views, niet via de tabellen
 GRANT SELECT ON v_vertrekken        TO app_publiek;
 GRANT SELECT ON v_actieve_storingen TO app_publiek;
 
--- Publieke referentiedata
+-- Haltes, lijnen en vervoerstypes zijn publieke info: gewoon lezen
 GRANT SELECT ON halte        TO app_publiek;
 GRANT SELECT ON lijn         TO app_publiek;
 GRANT SELECT ON vervoerstype TO app_publiek;
 
--- Gebruikersbeheer (GDPR: recht op vergetelheid via DELETE + CASCADE)
+-- Gebruikersaccounts
+-- * Lezen, aanmaken en verwijderen. Verwijderen is nodig voor de GDPR
+--   (recht om vergeten te worden): de favorieten gaan dan automatisch mee.
+-- * Enkel de naam mag gewijzigd worden, niet het e-mailadres of het id.
+-- * SELECT op de sequence: nodig zodat een nieuwe gebruiker automatisch
+--   een id krijgt.
 GRANT SELECT, INSERT, DELETE ON gebruiker TO app_publiek;
-GRANT UPDATE (naam)          ON gebruiker TO app_publiek;  -- enkel naam mag wijzigen
-GRANT SELECT                 ON seq_gebruiker TO app_publiek; -- nodig voor DEFAULT
+GRANT UPDATE (naam)          ON gebruiker TO app_publiek;
+GRANT SELECT                 ON seq_gebruiker TO app_publiek;
 
--- Favorieten
+-- Favorieten: lezen, toevoegen en verwijderen
 GRANT SELECT, INSERT, DELETE ON favoriete_halte TO app_publiek;
 
 -- ---------------------------------------------------------------------
--- 2. beheerder  (storingen beheren)
+-- 2. beheerder (storingen beheren)
 -- ---------------------------------------------------------------------
+
+-- Storingen lezen en toevoegen
 GRANT SELECT, INSERT ON storing TO beheerder;
 
--- Kolomrechten: storing_id blijft ongewijzigd omdat de auditlog ernaar verwijst.
--- Wijzig je het id, dan hangen de logregels nergens meer aan.
--- start_tijd is een vast feit dat achteraf niet herschreven mag worden.
+-- Storingen wijzigen, maar niet elke kolom:
+-- * storing_id niet: het logboek verwijst ernaar. Verander je het id,
+--   dan hangen de logregels nergens meer aan.
+-- * start_tijd niet: wanneer een storing begon, is een vast feit.
 GRANT UPDATE (lijn_id, halte_id, omschrijving, status, eind_tijd)
       ON storing TO beheerder;
 
+-- Nodig zodat een nieuwe storing automatisch een id krijgt
 GRANT SELECT ON seq_storing TO beheerder;
 
--- Geen DELETE op storing → historiek blijft bewaard (status = OPGELOST)
+-- Bewust GEEN DELETE op storing: een storing wordt nooit verwijderd,
+-- enkel op OPGELOST gezet. Zo blijft de historiek bewaard.
 
-GRANT SELECT ON storing_log TO beheerder;      -- alleen lezen (trigger schrijft met definer rights)
+-- Logboek enkel lezen. Schrijven hoeft niet: de trigger doet dat met de
+-- rechten van MIVB. De beheerder kan het logboek dus niet vervalsen.
+GRANT SELECT ON storing_log TO beheerder;
 
--- Opzoeken van lijnen/haltes + actieve storingen
+-- Lijnen en haltes opzoeken, en de lopende storingen bekijken
 GRANT SELECT ON lijn                TO beheerder;
 GRANT SELECT ON halte               TO beheerder;
 GRANT SELECT ON v_actieve_storingen TO beheerder;
 
 -- ---------------------------------------------------------------------
--- 3. analist  (alleen lezen – geen persoonsgegevens)
+-- 3. analist (enkel lezen, geen persoonsgegevens)
+--    Mag de rapport-view, de andere views en alle dienstregelings- en
+--    storingstabellen lezen.
 -- ---------------------------------------------------------------------
 GRANT SELECT ON v_ritten_per_lijn_per_uur   TO analist;
 GRANT SELECT ON v_vertrekken                TO analist;
@@ -63,4 +86,5 @@ GRANT SELECT ON dienstregeling_uitzondering TO analist;
 GRANT SELECT ON storing                     TO analist;
 GRANT SELECT ON storing_log                 TO analist;
 
--- Bewust GEEN rechten op gebruiker en favoriete_halte
+-- Bewust GEEN rechten op gebruiker en favoriete_halte: dat zijn
+-- persoonsgegevens, en die heeft een analist niet nodig.
