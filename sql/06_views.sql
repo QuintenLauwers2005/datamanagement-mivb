@@ -2,32 +2,36 @@
 -- 06_views.sql
 -- Uit te voeren als MIVB, NA 05_indexen.sql, als script (F5)
 --
--- Views verbergen de complexiteit van het model voor de gebruikers:
--- de app en de analist hoeven niet te weten hoe dienstregelingen,
--- uitzonderingen en seconden sinds middernacht werken.
--- Ze zijn ook de basis voor de beveiliging (09_grants.sql): gebruikers
--- krijgen rechten op de views, niet op de tabellen.
+-- Een view is een opgeslagen query die je kan gebruiken alsof het een
+-- tabel is. Er zit geen eigen data in: bij elke opvraging wordt de query
+-- gewoon uitgevoerd.
 --
--- CREATE OR REPLACE: het script is herhaalbaar zonder eerst te droppen.
+-- Waarom views?
+-- * Eenvoud: de app hoeft niet te weten hoe dienstregelingen,
+--   uitzonderingen en seconden sinds middernacht werken.
+-- * Beveiliging: in 09_grants.sql krijgen gebruikers rechten op de views,
+--   niet op de tabellen. Zo zien ze enkel wat ze mogen zien.
+--
+-- CREATE OR REPLACE: je kan het script opnieuw draaien.
 -- WITH READ ONLY: via deze views kan niemand data wijzigen.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- 1. v_actieve_dienst: welke dienstregelingen rijden op welke datum
+-- 1. v_actieve_dienst: welke dienstregeling rijdt op welke dag?
+--    GTFS zegt dat nogal omslachtig: "rijdt op weekdagen van datum A tot
+--    B, behalve op die dag, en ook nog op die andere dag". Deze view maakt
+--    daar een simpele lijst van: (datum, service_id).
 --
--- GTFS beschrijft dit indirect:
---   * calendar: een periode + op welke weekdagen (maandag = 1, ...)
---   * calendar_dates: uitzonderingen (1 = extra dag, 2 = geschrapt)
--- Deze view rekent dat om naar een eenvoudige lijst (datum, service_id).
---
--- * De datums worden gegenereerd met CONNECT BY LEVEL: een rij per dag
---   tussen de vroegste startdatum en de laatste einddatum.
--- * Weekdag: datum - TRUNC(datum, 'IW') geeft 0 voor maandag tot 6 voor
---   zondag. 'IW' is de ISO-week en begint altijd op maandag, ongeacht de
---   taalinstellingen. TO_CHAR(datum, 'D') zou afhangen van NLS_TERRITORY.
--- * UNION (en niet UNION ALL): een dienst die op een dag al volgens de
---   weekdagen rijdt en daarnaast ook als extra dag vermeld staat, mag
---   maar één keer voorkomen.
+--    * CONNECT BY LEVEL maakt één rij per dag, van de vroegste startdatum
+--      tot de laatste einddatum.
+--    * datum - TRUNC(datum, 'IW') geeft 0 voor maandag tot 6 voor zondag.
+--      'IW' (ISO-week) begint altijd op maandag, wat de taalinstellingen
+--      ook zijn.
+--    * Eerste deel: gewone dagen volgens de weekdagen, zonder de
+--      geschrapte dagen (type 2).
+--    * Tweede deel: de extra dagen (type 1).
+--    * UNION (en niet UNION ALL) haalt dubbels weg, voor als een dag
+--      zowel gewoon als extra vermeld staat.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_actieve_dienst AS
 WITH dagen AS (
@@ -35,7 +39,6 @@ WITH dagen AS (
   FROM   dual
   CONNECT BY LEVEL <= (SELECT MAX(einddatum) - MIN(startdatum) + 1 FROM dienstregeling)
 )
--- regelmatige dagen volgens de weekdagen, zonder de geschrapte dagen
 SELECT d.datum, dr.service_id
 FROM   dagen d
 JOIN   dienstregeling dr ON d.datum BETWEEN dr.startdatum AND dr.einddatum
@@ -48,29 +51,29 @@ AND    NOT EXISTS (SELECT 1
                    AND    u.datum = d.datum
                    AND    u.uitzonderingstype = 2)
 UNION
--- extra dagen
 SELECT u.datum, u.service_id
 FROM   dienstregeling_uitzondering u
 WHERE  u.uitzonderingstype = 1
 WITH READ ONLY;
 
 -- ---------------------------------------------------------------------
--- 2. v_vertrekken: alle vertrekken per halte en per dienstdag
---    Hoofdview van de reisinfo-app.
+-- 2. v_vertrekken: alle vertrekken per halte en per dag
+--    De hoofdview van de app: lijn, vervoerstype, kleur, bestemming en
+--    haltenaam in FR en NL.
 --
--- Gebruik door de app (volgende vertrekken aan een halte):
---   SELECT * FROM v_vertrekken
---   WHERE  dienstdag = :datum AND halte_id = :halte AND vertrek_sec >= :nu
---   ORDER  BY vertrek_sec FETCH FIRST 10 ROWS ONLY;
--- Deze voorwaarden op halte_id en vertrek_sec gebruiken de index
--- idx_doortocht_halte_vertrek.
+--    * vertrektijd_gtfs: de tijd zoals in GTFS, bv. 27:58.
+--    * vertrekmoment: het echte tijdstip. dienstdag + seconden/86400
+--      maakt van "27:58 op 18/03" netjes "19/03 om 03:58".
+--    * halte_naam_nl: valt terug op de Franse naam als er geen NL is.
+--    * De laatste halte van een rit telt niet mee: daar kan je niet meer
+--      opstappen. De controle ("is er nog een halte verderop in deze
+--      rit?") gebruikt de primaire sleutel en is dus snel.
 --
--- * dienstdag: de dag waarop de rit volgens de dienstregeling rijdt.
--- * vertrektijd_gtfs: zoals in GTFS, kan na middernacht > 24:00 zijn.
--- * vertrekmoment: het echte tijdstip. GTFS-tijden tellen vanaf het
---   begin van de dienstdag, dus dienstdag + seconden/86400 geeft het
---   juiste moment: 27:58 op 18/03 wordt 19/03 om 03:58.
--- * halte_naam_nl: valt terug op de Franse naam als er geen vertaling is.
+--    Zo gebruikt de app hem:
+--      SELECT * FROM v_vertrekken
+--      WHERE  dienstdag = :datum AND halte_id = :halte AND vertrek_sec >= :nu
+--      ORDER  BY vertrek_sec FETCH FIRST 10 ROWS ONLY;
+--    Dat gebruikt precies de index idx_doortocht_halte_vertrek uit 05.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_vertrekken AS
 SELECT a.datum                                   AS dienstdag,
@@ -95,9 +98,6 @@ JOIN   lijn l              ON l.lijn_id    = r.lijn_id
 JOIN   vervoerstype vt     ON vt.type_id   = l.type_id
 JOIN   halte h             ON h.halte_id   = d.halte_id
 JOIN   v_actieve_dienst a  ON a.service_id = r.service_id
--- De laatste halte van een rit is een aankomst, geen vertrek: daar kan
--- je niet meer opstappen. De controle gebruikt de primaire sleutel
--- (rit_id, volgnummer) en is daardoor goedkoop.
 WHERE  EXISTS (SELECT 1
                    FROM   doortocht d2
                    WHERE  d2.rit_id     = d.rit_id
@@ -106,15 +106,15 @@ WITH READ ONLY;
 
 -- ---------------------------------------------------------------------
 -- 3. v_ritten_per_lijn_per_uur: rapport voor de analist
---    Hoeveel ritten vertrekken er per lijn, per dienstdag en per uur?
+--    Hoeveel ritten vertrekken er per lijn, per dag en per uur?
 --
--- * Het vertrekuur van een rit = het vroegste vertrek van die rit.
--- * uur is het uur van de dienstdag en kan 24 tot 27 zijn (nachtritten).
--- * Deze view aggregeert over 1,5 miljoen doortochten en duurt dus een
---   tot enkele seconden. Voor een rapport is dat aanvaardbaar. Moet het
---   sneller, dan is een MATERIALIZED VIEW het alternatief: die slaat het
---   resultaat op en wordt enkel ververst wanneer de data verandert
---   (hier: bij een nieuwe import).
+--    * Het vertrekuur van een rit = zijn vroegste vertrek.
+--    * Het uur kan 24 tot 27 zijn: nachtritten die nog bij de vorige dag
+--      horen.
+--    * Telt over 1,5 miljoen doortochten, dus duurt een paar seconden.
+--      Voor een rapport is dat oké. Moet het sneller, dan kan een
+--      materialized view: die bewaart het resultaat en wordt enkel
+--      ververst na een nieuwe import.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_ritten_per_lijn_per_uur AS
 SELECT a.datum                          AS dienstdag,
@@ -134,9 +134,11 @@ GROUP  BY a.datum, l.lijn_id, l.korte_naam, vt.naam, TRUNC(s.start_sec / 3600)
 WITH READ ONLY;
 
 -- ---------------------------------------------------------------------
--- 4. v_actieve_storingen: lopende storingen met leesbare namen
---    Voor de app: toont enkel ACTIEVE storingen, zonder de interne
---    historiek (storing_log) of opgeloste storingen.
+-- 4. v_actieve_storingen: lopende storingen
+--    Toont enkel storingen die nog ACTIEF zijn, met de leesbare lijn- en
+--    haltenaam erbij. Het logboek en opgeloste storingen blijven verborgen.
+--    LEFT JOIN, want een storing kan over enkel een lijn of enkel een
+--    halte gaan.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_actieve_storingen AS
 SELECT s.storing_id,
@@ -148,11 +150,13 @@ SELECT s.storing_id,
        COALESCE(h.naam_nl, h.naam_fr)   AS halte_naam_nl,
        h.naam_fr                        AS halte_naam_fr
 FROM   storing s
-LEFT JOIN lijn  l ON l.lijn_id  = s.lijn_id    -- LEFT: een storing kan enkel over
-LEFT JOIN halte h ON h.halte_id = s.halte_id   -- een lijn of enkel over een halte gaan
+LEFT JOIN lijn  l ON l.lijn_id  = s.lijn_id
+LEFT JOIN halte h ON h.halte_id = s.halte_id
 WHERE  s.status = 'ACTIEF'
 WITH READ ONLY;
 
+-- 5. Beschrijvingen in de database zelf, zodat je later kan opzoeken
+--    waarvoor elke view dient.
 COMMENT ON TABLE v_actieve_dienst          IS 'Welke dienstregelingen rijden op welke datum (calendar + calendar_dates uitgerekend)';
 COMMENT ON TABLE v_vertrekken              IS 'Alle vertrekken per halte en dienstdag, met lijn, bestemming en echt vertrekmoment';
 COMMENT ON TABLE v_ritten_per_lijn_per_uur IS 'Rapport: aantal ritten per lijn, dienstdag en uur';
