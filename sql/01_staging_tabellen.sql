@@ -2,15 +2,22 @@
 -- 01_staging_tabellen.sql
 -- Uit te voeren als MIVB (connectie "MIVB project"), als script (F5)
 --
--- Staging-laag: een ruwe 1-op-1 kopie van de GTFS-bestanden.
--- * Alle kolommen zijn VARCHAR2, zodat de import nooit faalt op datatypes.
---   Het omzetten naar de juiste types gebeurt pas in 04_transformatie.sql.
+-- De MIVB-data komt binnen als GTFS: een reeks tekstbestanden.
+-- Hier maken we "wachtkamer"-tabellen (stg_...) waar die bestanden eerst
+-- ruw in gekopieerd worden. Opkuisen doen we pas later, in script 04.
+--
+-- * Alle kolommen zijn tekst (VARCHAR2). Zo mislukt het inladen nooit
+--   omdat een waarde niet past.
 -- * De kolommen staan in dezelfde volgorde als in de GTFS-bestanden,
---   want SQL*Loader koppelt de velden op volgorde.
--- * agency, feed_info en shapes worden niet ingeladen (zie ontwerpkeuzes.md).
+--   want SQL*Loader vult ze in op volgorde, niet op naam.
+-- * agency, feed_info en shapes laden we niet in: niet nodig
+--   (zie ontwerpkeuzes.md).
 -- =====================================================================
 
--- Bestaande staging-tabellen verwijderen, zodat dit script herhaalbaar is
+-- 0. Opruimen
+--    Gooit alle bestaande tabellen die met STG_ beginnen weg, zodat je
+--    het script opnieuw kan draaien zonder "tabel bestaat al".
+--    ESCAPE '\' is nodig omdat _ in een LIKE anders "eender welk teken" is.
 BEGIN
   FOR t IN (SELECT table_name FROM user_tables
             WHERE table_name LIKE 'STG\_%' ESCAPE '\') LOOP
@@ -19,6 +26,7 @@ BEGIN
 END;
 /
 
+-- 1. Lijnen (routes.txt)
 CREATE TABLE stg_routes (
   route_id          VARCHAR2(50),
   agency_id         VARCHAR2(50),
@@ -31,6 +39,7 @@ CREATE TABLE stg_routes (
   route_text_color  VARCHAR2(10)
 );
 
+-- 2. Haltes (stops.txt)
 CREATE TABLE stg_stops (
   stop_id         VARCHAR2(50),
   stop_code       VARCHAR2(50),
@@ -44,6 +53,7 @@ CREATE TABLE stg_stops (
   parent_station  VARCHAR2(50)
 );
 
+-- 3. Dienstregeling: op welke weekdagen en in welke periode (calendar.txt)
 CREATE TABLE stg_calendar (
   service_id  VARCHAR2(50),
   monday      VARCHAR2(5),
@@ -57,14 +67,16 @@ CREATE TABLE stg_calendar (
   end_date    VARCHAR2(10)
 );
 
--- Let op: de GTFS-kolom heet "date", maar DATE is een gereserveerd woord
--- in Oracle. Daarom heet de kolom hier "datum".
+-- 4. Uitzonderingen: extra of geschrapte dagen (calendar_dates.txt)
+--    De kolom heet in GTFS "date", maar dat woord is gereserveerd in
+--    Oracle. Daarom noemen we hem hier "datum".
 CREATE TABLE stg_calendar_dates (
   service_id      VARCHAR2(50),
   datum           VARCHAR2(10),
   exception_type  VARCHAR2(5)
 );
 
+-- 5. Ritten (trips.txt)
 CREATE TABLE stg_trips (
   route_id       VARCHAR2(50),
   service_id     VARCHAR2(50),
@@ -75,6 +87,8 @@ CREATE TABLE stg_trips (
   shape_id       VARCHAR2(50)
 );
 
+-- 6. Wanneer elke rit aan welke halte passeert (stop_times.txt)
+--    Dit is verreweg de grootste: ongeveer 1,5 miljoen rijen.
 CREATE TABLE stg_stop_times (
   trip_id         VARCHAR2(50),
   arrival_time    VARCHAR2(10),
@@ -86,6 +100,7 @@ CREATE TABLE stg_stop_times (
   timepoint       VARCHAR2(5)
 );
 
+-- 7. Vertalingen: Franse en Nederlandse namen (translations.txt)
 CREATE TABLE stg_translations (
   table_name   VARCHAR2(50),
   field_name   VARCHAR2(50),
