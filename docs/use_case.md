@@ -57,8 +57,6 @@ de app en de andere gebruikers krijgen er geen rechten op.
 
 | Feature | Concept uit de les |
 |---|---|
-| Correcte, consistente data: elke rit hoort bij een bestaande lijn, elke doortocht bij een bestaande halte | DDL met constraints (PK, FK, UNIQUE, CHECK) |
-| Automatische nummering van gebruikers, storingen en logregels | Sequences |
 | Snel de vertrekken aan één halte opzoeken tussen 1,5 miljoen doortochten | Indexen |
 | De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`) |
 | Een opgeloste storing krijgt automatisch een eindtijd; elke wijziging wordt gelogd | Triggers |

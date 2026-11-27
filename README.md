@@ -14,9 +14,7 @@ stappen die nodig zijn om de data in het model te krijgen.
 
 | Concept | Leerstof | Script | Test |
 |---|---|---|---|
-| DDL: datamodel met constraints (PK, FK, UNIQUE, CHECK) | ✔ | [02_model_tabellen.sql](sql/02_model_tabellen.sql) | [02_controle_model.sql](tests/02_controle_model.sql) |
-| Data dictionary (`USER_TABLES`, `USER_SEQUENCES`, `USER_INDEXES`, `USER_CONSTRAINTS`, ...) | ✔ | opruimblokken bovenaan [01](sql/01_staging_tabellen.sql), [02](sql/02_model_tabellen.sql), [03](sql/03_sequences.sql) en [05](sql/05_indexen.sql): kijken wat er al bestaat | [02_controle_model.sql](tests/02_controle_model.sql) |
-| Sequences voor surrogaatsleutels | ✔ | [03_sequences.sql](sql/03_sequences.sql) | [02_controle_model.sql](tests/02_controle_model.sql) |
+| Data dictionary (`USER_TABLES`, `USER_INDEXES`, `USER_CONSTRAINTS`, `USER_TAB_IDENTITY_COLS`, ...) | ✔ | opruimblokken bovenaan [01](sql/01_staging_tabellen.sql), [02](sql/02_model_tabellen.sql) en [05](sql/05_indexen.sql): kijken wat er al bestaat | [02_controle_model.sql](tests/02_controle_model.sql) |
 | Indexen, met meting van het effect | ✔ | [05_indexen.sql](sql/05_indexen.sql) | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) |
 | Views | ✔ | [06_views.sql](sql/06_views.sql) | [05_controle_views.sql](tests/05_controle_views.sql) |
 | Triggers (eindtijd en auditlog) | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql) |
@@ -94,13 +92,12 @@ vermelde connectie. Voer ze uit in deze volgorde:
 |---|---|---|---|
 | [00_users_en_rollen.sql](sql/00_users_en_rollen.sql) | Lokaal MIVB (SYSTEM) | maakt de projectgebruiker `MIVB`; vervang eerst `<wachtwoord>` | alle objecten komen in het schema MIVB |
 | [01_staging_tabellen.sql](sql/01_staging_tabellen.sql) | MIVB project | staging-tabellen (alle kolommen VARCHAR2) | SQL*Loader laadt hierin |
-| [02_model_tabellen.sql](sql/02_model_tabellen.sql) | MIVB project | het eigen datamodel met constraints | de tabellen moeten bestaan voor de sequences (03) en de transformatie (04) |
-| [03_sequences.sql](sql/03_sequences.sql) | MIVB project | sequences voor de surrogaatsleutels | koppelt zich als DEFAULT aan tabellen uit 02 |
+| [02_model_tabellen.sql](sql/02_model_tabellen.sql) | MIVB project | het eigen datamodel met constraints en IDENTITY-kolommen | de tabellen moeten bestaan voor de transformatie (04) |
 | [laden.ps1](load/laden.ps1) | PowerShell | laadt `data/raw` in de staging-tabellen | heeft de staging-tabellen uit 01 nodig |
 | [04_transformatie.sql](sql/04_transformatie.sql) | MIVB project | staging → model (duurt ongeveer een minuut) | heeft geladen staging-data nodig |
 | [05_indexen.sql](sql/05_indexen.sql) | MIVB project | indexen voor de use case | na het laden: inladen gaat sneller zonder indexen |
 | [06_views.sql](sql/06_views.sql) | MIVB project | views | lezen uit de tabellen uit 02; 09 geeft rechten op deze views |
-| [07_triggers.sql](sql/07_triggers.sql) | MIVB project | triggers op `storing` | heeft de tabellen `storing` en `storing_log` (02) en `seq_storing_log` (03) nodig |
+| [07_triggers.sql](sql/07_triggers.sql) | MIVB project | triggers op `storing` | heeft de tabellen `storing` en `storing_log` (02) nodig |
 | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql) | Lokaal MIVB (SYSTEM) | rollen en demogebruikers | de rollen moeten bestaan voordat 09 er rechten aan kan geven |
 | [09_grants.sql](sql/09_grants.sql) | MIVB project | objectrechten per rol | heeft de views uit 06 en de rollen uit 08 nodig |
 
@@ -112,8 +109,14 @@ het uitvoeren van een niet-ondertekend script kan blokkeren:
 powershell -ExecutionPolicy Bypass -File .\load\laden.ps1
 ```
 
-Alle scripts zijn herhaalbaar. Let op twee afhankelijkheden:
+Alle scripts zijn herhaalbaar. Let op drie afhankelijkheden:
 
+- `02_model_tabellen.sql` dropt de modeltabellen en maakt ze opnieuw aan. Daarmee
+  verdwijnt niet alleen de data, maar ook alles wat aan die tabellen vastzit: de
+  indexen (05), de triggers (07) en de rechten (09). De views (06) blijven bestaan,
+  maar worden ongeldig; Oracle compileert ze bij het volgende gebruik vanzelf
+  opnieuw. Voer na 02 dus altijd opnieuw uit: **04 → 05 → 07 → 09**, en pas daarna
+  de tests. Zonder 05 geeft de performantietest heel andere cijfers.
 - `04_transformatie.sql` maakt de tabellen eerst leeg, ook favorieten en storingen.
 - `08_rollen_en_gebruikers.sql` verwijdert de rollen en maakt ze opnieuw aan;
   voer daarna altijd `09_grants.sql` opnieuw uit.
@@ -122,7 +125,7 @@ Alle scripts zijn herhaalbaar. Let op twee afhankelijkheden:
 
 Om de structuur op te bouwen zonder de dataset te downloaden, sla je `laden.ps1`
 en `04_transformatie.sql` over. Voer de andere scripts in dezelfde volgorde uit:
-00, 01, 02, 03, 05, 06, 07, 08, 09. Alle tabellen, constraints, sequences,
+00, 01, 02, 05, 06, 07, 08, 09. Alle tabellen, constraints,
 indexen, views, triggers, rollen en rechten bestaan dan, maar de tabellen zijn leeg.
 
 Wat dan wel werkt:
@@ -163,27 +166,30 @@ met F5:
 | Script | Na | Controleert |
 |---|---|---|
 | [01_controle_staging.sql](tests/01_controle_staging.sql) | laden.ps1 | aantallen en inhoud van de staging-tabellen |
-| [02_controle_model.sql](tests/02_controle_model.sql) | 03_sequences | tabellen en constraints via de data dictionary |
+| [02_controle_model.sql](tests/02_controle_model.sql) | 02_model_tabellen | tabellen, constraints en identity-kolommen via de data dictionary |
 | [03_controle_transformatie.sql](tests/03_controle_transformatie.sql) | 04_transformatie | aantallen staging tegenover model, omzettingen |
 | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) | 05_indexen | uitvoeringsplan en tijd zonder en met index |
 | [05_controle_views.sql](tests/05_controle_views.sql) | 06_views | resultaten van de views |
 | [06_controle_triggers.sql](tests/06_controle_triggers.sql) | 07_triggers | eindtijd en auditlog (met ROLLBACK) |
 | [07_controle_security.sql](tests/07_controle_security.sql) | 09_grants | rechten per demogebruiker |
+| [08_controle_identity_recht.sql](tests/08_controle_identity_recht.sql) | 00_users_en_rollen | of een identity-kolom het recht CREATE SEQUENCE nodig heeft (met connectie Lokaal MIVB, met twee tijdelijke gebruikers) |
 
 ### De securitytest
 
 De securitytest logt in als elke demogebruiker en toont per stap het verwachte
-resultaat (OK, ORA-01031 of ORA-00942). Hij werkt met F5 in VS Code of in SQL*Plus:
+resultaat (OK, ORA-01031 of ORA-00942). Voer hem uit in **SQL*Plus**, in een
+PowerShell-terminal vanuit de projectmap (in VS Code: Terminal → New Terminal):
 
 ```powershell
 sqlplus /nolog "@tests/07_controle_security.sql"
 ```
 
-- Het wachtwoord van MIVB wordt een keer gevraagd via `&&mivb_pw`. In SQL*Plus is
-  het **zichtbaar** tijdens het typen.
-- De uitvoer wordt enkel in SQL*Plus ook bewaard in `load/logs/security_test.txt`.
-  In VS Code geeft de SPOOL-regel SP2-0556; dat is onschuldig, de uitvoer staat
-  dan in het venster Script Output.
+- Het wachtwoord van MIVB wordt een keer gevraagd via `&&mivb_pw`
+  (`Enter value for mivb_pw:`) en daarna onthouden.
+- De uitvoer wordt ook bewaard in `load/logs/security_test.txt`.
+- Niet met F5 in VS Code: daar wordt de vraag naar het wachtwoord geannuleerd
+  ("Substitution cancelled"). Het script blijft dan ingelogd als de vorige
+  gebruiker, waardoor deel 5 (REVOKE en GRANT) niets test.
 
 ## Demogebruikers
 

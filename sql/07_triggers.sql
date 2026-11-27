@@ -58,10 +58,10 @@ END;
 --      zo kan één trigger alle drie afhandelen.
 --    * Bij een INSERT is er geen oude rij, bij een DELETE geen nieuwe.
 --      COALESCE neemt dus gewoon het id dat er wel is.
---    * log_id, wie en wanneer vullen we niet zelf in: dat doen de
---      standaardwaarden van de tabel (sequence, USER en SYSTIMESTAMP).
---      USER is degene die de wijziging deed, niet de eigenaar van de
---      trigger.
+--    * log_id, wie en wanneer vullen we niet zelf in. log_id is een
+--      IDENTITY-kolom, wie en wanneer zijn standaardwaarden (USER en
+--      SYSTIMESTAMP). USER is degene die de wijziging deed, niet de
+--      eigenaar van de trigger.
 --
 --    Waarom AFTER? De log mag pas geschreven worden als de wijziging zelf
 --    gelukt is. En omdat alles in dezelfde transactie zit: wordt de

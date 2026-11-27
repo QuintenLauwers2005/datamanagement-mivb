@@ -1,12 +1,12 @@
 -- =====================================================================
 -- 02_controle_model.sql
--- Uit te voeren als MIVB na 02 en 03, als script (F5)
+-- Uit te voeren als MIVB na 02_model_tabellen.sql, als script (F5)
 --
 -- Hier controleren we of het datamodel goed opgebouwd is. Dat doen we
 -- via de data dictionary: de tabellen waarin Oracle zelf bijhoudt welke
--- tabellen, regels, indexen en sequences er bestaan (USER_TABLES,
--- USER_CONSTRAINTS, ...).
--- Op het einde testen we ook of de sequence en een regel echt werken.
+-- tabellen, regels, indexen en identity-kolommen er bestaan
+-- (USER_TABLES, USER_CONSTRAINTS, ...).
+-- Op het einde testen we ook of de identity-kolom en een regel echt werken.
 -- =====================================================================
 
 -- 1. Welke tabellen bestaan er? (de staging-tabellen laten we weg)
@@ -41,23 +41,28 @@ FROM   user_indexes
 WHERE  table_name NOT LIKE 'STG\_%' ESCAPE '\'
 ORDER  BY table_name;
 
--- 5. Bestaan de sequences, en zijn ze gekoppeld aan de id-kolommen?
---    In data_default moet je seq_....NEXTVAL zien staan.
-SELECT sequence_name, last_number, cache_size FROM user_sequences ORDER BY sequence_name;
-
-SELECT table_name, column_name, data_default
-FROM   user_tab_columns
-WHERE  column_name IN ('GEBRUIKER_ID', 'STORING_ID', 'LOG_ID')
-AND    table_name IN ('GEBRUIKER', 'STORING', 'STORING_LOG');
+-- 5. Welke kolommen zijn een IDENTITY-kolom?
+--    Verwacht: drie rijen (gebruiker_id, storing_id en log_id), allemaal
+--    met generation_type ALWAYS. In sequence_name zie je de teller die
+--    Oracle er zelf voor maakte (ISEQ$$_...).
+SELECT table_name, column_name, generation_type, sequence_name
+FROM   user_tab_identity_cols
+ORDER  BY table_name;
 
 -- 6. Test: een gebruiker toevoegen zonder id
---    De sequence moet het id vanzelf invullen.
+--    De identity-kolom moet het id vanzelf invullen.
 --    ROLLBACK op het einde: de testrij willen we niet bewaren.
 INSERT INTO gebruiker (email, naam) VALUES ('test@voorbeeld.be', 'Testgebruiker');
 SELECT gebruiker_id, email, aangemaakt_op FROM gebruiker;
 ROLLBACK;
 
--- 7. Test: een storing zonder lijn en zonder halte
+-- 7. Test: zelf een id meegeven
+--    Dit MOET mislukken, door GENERATED ALWAYS: enkel Oracle kiest het id.
+--    Verwachte fout: ORA-32795: cannot insert into a generated always identity column
+INSERT INTO gebruiker (gebruiker_id, email) VALUES (999, 'zelf@voorbeeld.be');
+ROLLBACK;
+
+-- 8. Test: een storing zonder lijn en zonder halte
 --    Dit MOET mislukken: een storing gaat altijd over een lijn of halte.
 --    Verwachte fout: ORA-02290: check constraint (MIVB.CK_STORING_DOEL) violated
 INSERT INTO storing (omschrijving) VALUES ('Deze insert hoort te falen');

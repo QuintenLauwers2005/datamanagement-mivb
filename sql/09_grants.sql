@@ -30,11 +30,12 @@ GRANT SELECT ON vervoerstype TO app_publiek;
 -- * Lezen, aanmaken en verwijderen. Verwijderen is nodig voor de GDPR
 --   (recht om vergeten te worden): de favorieten gaan dan automatisch mee.
 -- * Enkel de naam mag gewijzigd worden, niet het e-mailadres of het id.
--- * SELECT op de sequence: nodig zodat een nieuwe gebruiker automatisch
---   een id krijgt.
+-- * Voor het id is geen extra recht nodig: het is een IDENTITY-kolom.
+--   Oracle gebruikt de teller daarachter zelf, met INSERT op de tabel
+--   ben je klaar. (Bij een gewone sequence moest je daar wel SELECT op
+--   geven.)
 GRANT SELECT, INSERT, DELETE ON gebruiker TO app_publiek;
 GRANT UPDATE (naam)          ON gebruiker TO app_publiek;
-GRANT SELECT                 ON seq_gebruiker TO app_publiek;
 
 -- Favorieten: lezen, toevoegen en verwijderen
 GRANT SELECT, INSERT, DELETE ON favoriete_halte TO app_publiek;
@@ -44,6 +45,7 @@ GRANT SELECT, INSERT, DELETE ON favoriete_halte TO app_publiek;
 -- ---------------------------------------------------------------------
 
 -- Storingen lezen en toevoegen
+-- (storing_id is een IDENTITY-kolom, dus INSERT volstaat)
 GRANT SELECT, INSERT ON storing TO beheerder;
 
 -- Storingen wijzigen, maar niet elke kolom:
@@ -52,9 +54,6 @@ GRANT SELECT, INSERT ON storing TO beheerder;
 -- * start_tijd niet: wanneer een storing begon, is een vast feit.
 GRANT UPDATE (lijn_id, halte_id, omschrijving, status, eind_tijd)
       ON storing TO beheerder;
-
--- Nodig zodat een nieuwe storing automatisch een id krijgt
-GRANT SELECT ON seq_storing TO beheerder;
 
 -- Bewust GEEN DELETE op storing: een storing wordt nooit verwijderd,
 -- enkel op OPGELOST gezet. Zo blijft de historiek bewaard.

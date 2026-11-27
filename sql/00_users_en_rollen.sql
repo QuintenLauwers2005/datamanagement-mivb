@@ -17,6 +17,10 @@ CREATE USER mivb IDENTIFIED BY "<wachtwoord>" QUOTA UNLIMITED ON users;
 -- 2. Rechten geven
 --    Een nieuwe gebruiker mag niks, zelfs niet inloggen. Daarom:
 --    CREATE SESSION om in te loggen, de rest om objecten te maken.
+--    CREATE SEQUENCE lijkt overbodig (we maken zelf geen sequences meer),
+--    maar is nodig voor de IDENTITY-kolommen in 02: Oracle maakt daar
+--    achter de schermen een sequence voor. Zonder dit recht geeft de
+--    CREATE TABLE ORA-01031 (getest in tests/08_controle_identity_recht.sql).
 --    Geen DBA-rol: MIVB kan dus geen andere gebruikers aanmaken
 --    (daarom draait script 08 weer als SYSTEM).
 GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,

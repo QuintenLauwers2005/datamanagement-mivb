@@ -47,6 +47,8 @@ JGraph Ltd. (n.d.). *draw.io* [Software]. https://www.drawio.com/
 
 MobilityData. (n.d.). *GTFS Schedule reference*. GTFS.org. Geraadpleegd op 2 november 2026, van https://gtfs.org/documentation/schedule/reference/
 
+Oracle. (n.d.). *CREATE TABLE*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 27 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-TABLE.html
+
 Oracle. (n.d.). *CREATE INDEX*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-INDEX.html
 
 Oracle. (n.d.). *GRANT*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/GRANT.html

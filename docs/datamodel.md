@@ -79,7 +79,7 @@ erDiagram
     }
 
     gebruiker {
-        NUMBER gebruiker_id PK "NUMBER(10) - DEFAULT seq_gebruiker.NEXTVAL"
+        NUMBER gebruiker_id PK "NUMBER(10) - GENERATED ALWAYS AS IDENTITY"
         VARCHAR2 email UK "VARCHAR2(255) NOT NULL"
         VARCHAR2 naam "VARCHAR2(100)"
         DATE aangemaakt_op "DEFAULT SYSDATE"
@@ -92,7 +92,7 @@ erDiagram
     }
 
     storing {
-        NUMBER storing_id PK "NUMBER(10) - DEFAULT seq_storing.NEXTVAL"
+        NUMBER storing_id PK "NUMBER(10) - GENERATED ALWAYS AS IDENTITY"
         VARCHAR2 lijn_id FK "nullable"
         VARCHAR2 halte_id FK "nullable - CHECK minstens lijn of halte"
         VARCHAR2 omschrijving "VARCHAR2(500) NOT NULL"
@@ -102,7 +102,7 @@ erDiagram
     }
 
     storing_log {
-        NUMBER log_id PK "NUMBER(10) - DEFAULT seq_storing_log.NEXTVAL"
+        NUMBER log_id PK "NUMBER(10) - GENERATED ALWAYS AS IDENTITY"
         NUMBER storing_id "bewust geen FK"
         VARCHAR2 actie "VARCHAR2(10) - INSERT/UPDATE/DELETE"
         VARCHAR2 oude_status "VARCHAR2(10)"

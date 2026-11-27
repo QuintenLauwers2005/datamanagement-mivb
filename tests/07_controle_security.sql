@@ -5,15 +5,16 @@
 -- achtereenvolgens in als elke demogebruiker (met CONNECT) en probeert
 -- dingen die wel en niet mogen.
 --
--- Hoe uitvoeren? Twee manieren:
---   * In VS Code: open het in een worksheet en druk op F5.
---   * In SQL*Plus, in PowerShell vanuit de projectmap:
+-- Hoe uitvoeren? In SQL*Plus, in een PowerShell-terminal vanuit de
+-- projectmap (in VS Code: Terminal -> New Terminal):
 --         sqlplus /nolog "@tests/07_controle_security.sql"
 --
 -- Bij de eerste CONNECT vraagt het script één keer het wachtwoord van
--- MIVB. In SQL*Plus komt de uitvoer ook in load\logs\security_test.txt.
--- VS Code kan dat bestand niet aanmaken (fout SP2-0556). Geen probleem:
--- de uitvoer staat dan gewoon in het venster Script Output.
+-- MIVB. De uitvoer komt ook in load\logs\security_test.txt.
+--
+-- Niet met F5 in VS Code: daar wordt de vraag naar het wachtwoord
+-- geannuleerd ("Substitution cancelled"). Het script blijft dan ingelogd
+-- als de vorige gebruiker, en deel 5 (REVOKE en GRANT) test niets.
 --
 -- Bij elke stap toont PROMPT wat je moet zien:
 --   OK         -> moet lukken

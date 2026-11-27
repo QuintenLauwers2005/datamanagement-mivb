@@ -8,7 +8,7 @@
 --
 -- * Sleutels: we gebruiken gewoon de GTFS-codes (bv. halte 0089).
 --   Enkel gebruiker, storing en storing_log krijgen een volgnummer
---   (via een sequence, zie 03_sequences.sql).
+--   (een IDENTITY-kolom, zie deel 2).
 -- * Elke regel (constraint) krijgt een naam: pk_, fk_, uk_, ck_, nn_.
 --   Zo zie je in een foutmelding meteen welke regel er misloopt.
 -- * Oracle maakt zelf een index voor primaire en unieke sleutels, maar
@@ -139,14 +139,29 @@ CREATE TABLE doortocht (
 
 -- ---------------------------------------------------------------------
 -- Deel 2: eigen tabellen van de reisinfo-app
--- Deze data komt niet uit GTFS. De id's zijn volgnummers die een
--- sequence invult (zie 03_sequences.sql).
+-- Deze data komt niet uit GTFS, dus er is geen code die we als sleutel
+-- kunnen gebruiken. Daarom krijgt elke rij een volgnummer.
+--
+-- Dat volgnummer is een IDENTITY-kolom: Oracle nummert zelf 1, 2, 3, ...
+-- Je hoeft het id dus nooit mee te geven bij een INSERT.
+--
+-- GENERATED ALWAYS (en niet BY DEFAULT): Oracle kiest het id ALTIJD zelf.
+-- Probeer je toch een id mee te geven, dan krijg je een fout (ORA-32795).
+-- Waarom? Met BY DEFAULT mag je wel zelf een id kiezen. Kies je bv. 5,
+-- dan botst dat later als Oracle zelf aan 5 komt (ORA-00001). Wij hebben
+-- nooit een reden om zelf een id te kiezen, dus sluiten we dat uit.
+--
+-- Achter de schermen maakt Oracle per identity-kolom een eigen teller
+-- (te zien in USER_TAB_IDENTITY_COLS). Die verdwijnt mee met de tabel.
+-- Er kunnen gaten in de nummering zitten (bv. na een ROLLBACK of een
+-- herstart). Geen probleem: een id moet uniek zijn, niet mooi op rij.
 -- ---------------------------------------------------------------------
 
 -- 8. Gebruiker van de app
 --    E-mail is verplicht, uniek en moet op een e-mailadres lijken.
 CREATE TABLE gebruiker (
-  gebruiker_id   NUMBER(10)    CONSTRAINT pk_gebruiker PRIMARY KEY,
+  gebruiker_id   NUMBER(10)    GENERATED ALWAYS AS IDENTITY
+                               CONSTRAINT pk_gebruiker PRIMARY KEY,
   email          VARCHAR2(255) CONSTRAINT nn_gebruiker_email NOT NULL,
   naam           VARCHAR2(100),
   aangemaakt_op  DATE          DEFAULT SYSDATE NOT NULL,
@@ -174,7 +189,8 @@ CREATE TABLE favoriete_halte (
 --     * Actief = nog geen eindtijd. Opgelost = wel een eindtijd, en die
 --       ligt niet voor de starttijd.
 CREATE TABLE storing (
-  storing_id    NUMBER(10)    CONSTRAINT pk_storing PRIMARY KEY,
+  storing_id    NUMBER(10)    GENERATED ALWAYS AS IDENTITY
+                              CONSTRAINT pk_storing PRIMARY KEY,
   lijn_id       VARCHAR2(10),
   halte_id      VARCHAR2(10),
   omschrijving  VARCHAR2(500) CONSTRAINT nn_storing_omschrijving NOT NULL,
@@ -195,7 +211,8 @@ CREATE TABLE storing (
 --     Bewust GEEN foreign key naar storing: het logboek moet blijven
 --     bestaan, ook als een storing ooit verwijderd wordt.
 CREATE TABLE storing_log (
-  log_id          NUMBER(10)    CONSTRAINT pk_storing_log PRIMARY KEY,
+  log_id          NUMBER(10)    GENERATED ALWAYS AS IDENTITY
+                                CONSTRAINT pk_storing_log PRIMARY KEY,
   storing_id      NUMBER(10)    CONSTRAINT nn_log_storing NOT NULL,
   actie           VARCHAR2(10)  CONSTRAINT nn_log_actie NOT NULL,
   oude_status     VARCHAR2(10),
