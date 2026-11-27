@@ -1,27 +1,32 @@
 -- =====================================================================
 -- 07_controle_security.sql
--- Test de rechten door in te loggen als elke demogebruiker.
 --
--- Dit script schakelt tussen gebruikers met CONNECT. Het kan op twee
--- manieren uitgevoerd worden:
+-- Hier testen we de rechten uit 09_grants.sql. Het script logt
+-- achtereenvolgens in als elke demogebruiker (met CONNECT) en probeert
+-- dingen die wel en niet mogen.
 --
---   * In VS Code: open het in een worksheet en voer uit met F5.
+-- Hoe uitvoeren? Twee manieren:
+--   * In VS Code: open het in een worksheet en druk op F5.
 --   * In SQL*Plus, in PowerShell vanuit de projectmap:
 --         sqlplus /nolog "@tests/07_controle_security.sql"
 --
--- Bij de eerste CONNECT wordt een keer het wachtwoord van MIVB gevraagd
--- (substitutievariabele &&mivb_pw). In SQL*Plus komt de uitvoer ook in
--- load\logs\security_test.txt. De script-runner van VS Code aanvaardt
--- dat relatieve pad niet (SP2-0556); dat is onschuldig, de uitvoer
--- staat dan in het venster Script Output.
+-- Bij de eerste CONNECT vraagt het script één keer het wachtwoord van
+-- MIVB. In SQL*Plus komt de uitvoer ook in load\logs\security_test.txt.
+-- VS Code kan dat bestand niet aanmaken (fout SP2-0556). Geen probleem:
+-- de uitvoer staat dan gewoon in het venster Script Output.
 --
--- Bij elke stap staat met PROMPT wat er verwacht wordt:
+-- Bij elke stap toont PROMPT wat je moet zien:
 --   OK         -> moet lukken
---   ORA-00942  -> geen enkel recht: het object is onzichtbaar
---   ORA-01031  -> het object is zichtbaar, maar deze actie mag niet
+--   ORA-00942  -> geen enkel recht: Oracle doet alsof het object niet bestaat
+--   ORA-01031  -> je ziet het object wel, maar deze actie mag niet
 -- Alles wordt teruggedraaid met ROLLBACK.
 -- =====================================================================
 
+-- Instellingen voor een leesbare uitvoer
+-- * ECHO en FEEDBACK: toon elke opdracht en hoeveel rijen ze raakte.
+-- * VERIFY OFF: toon niet hoe &variabelen ingevuld worden (dus ook het
+--   wachtwoord niet).
+-- * COLUMN ... FORMAT: maakt kolommen smaller, zodat alles op één lijn past.
 SET ECHO ON
 SET FEEDBACK ON
 SET VERIFY OFF
@@ -39,17 +44,25 @@ COLUMN oude_status     FORMAT A10
 COLUMN nieuwe_status   FORMAT A10
 COLUMN gewijzigd_door  FORMAT A16
 
+-- Alle uitvoer ook naar een bestand schrijven
 SPOOL load/logs/security_test.txt
 
--- geen ACCEPT: dat vraagt in VS Code niets en laat mivb_pw leeg.
--- && vraagt de waarde bij het eerste gebruik en onthoudt ze.
+-- Wachtwoord en databank
+-- * Geen ACCEPT gebruikt: in VS Code vraagt dat niets en blijft het
+--   wachtwoord leeg.
+-- * Met && vraagt het script het wachtwoord de eerste keer en onthoudt
+--   het daarna.
+-- * db is het adres van de databank.
 UNDEFINE mivb_pw
 DEFINE db = "localhost:1521/XEPDB1"
 
 -- =====================================================================
+-- 1. Als MIVB: welke rechten heb ik uitgedeeld?
+--    Eerst de gewone rechten per rol, daarna de kolomrechten
+--    (UPDATE op enkel bepaalde kolommen).
+-- =====================================================================
 PROMPT
 PROMPT ===== 1. Overzicht van de gegeven rechten (als MIVB) =====
--- =====================================================================
 CONNECT mivb/"&&mivb_pw"@&db
 
 SELECT grantee, table_name, privilege
@@ -57,15 +70,19 @@ FROM   user_tab_privs_made
 WHERE  grantee IN ('APP_PUBLIEK', 'BEHEERDER', 'ANALIST')
 ORDER  BY grantee, table_name, privilege;
 
--- kolomrechten (UPDATE op enkel bepaalde kolommen)
 SELECT grantee, table_name, column_name, privilege
 FROM   user_col_privs_made
 ORDER  BY grantee, table_name, column_name;
 
 -- =====================================================================
+-- 2. Als de app
+--    Mag: vertrekken via de view, gebruikers en favorieten bewaren,
+--         de naam van een gebruiker wijzigen.
+--    Mag niet: het e-mailadres wijzigen, de tabel doortocht of het
+--              logboek rechtstreeks lezen.
+-- =====================================================================
 PROMPT
 PROMPT ===== 2. De app (MIVB_APP, rol APP_PUBLIEK) =====
--- =====================================================================
 CONNECT mivb_app/"Demo_App_1"@&db
 
 PROMPT [verwacht: OK] vertrekken via de view
@@ -95,9 +112,15 @@ SELECT COUNT(*) FROM mivb.storing_log;
 ROLLBACK;
 
 -- =====================================================================
+-- 3. Als beheerder
+--    Mag: storingen invoeren en oplossen, het logboek lezen. Daar moet
+--         MIVB_BEHEERDER als wijziger staan (en niet MIVB, de eigenaar
+--         van de trigger).
+--    Mag niet: storingen verwijderen, de starttijd wijzigen, zelf in het
+--              logboek schrijven, gebruikers bekijken.
+-- =====================================================================
 PROMPT
 PROMPT ===== 3. Een beheerder (MIVB_BEHEERDER, rol BEHEERDER) =====
--- =====================================================================
 CONNECT mivb_beheerder/"Demo_Beheer_1"@&db
 
 PROMPT [verwacht: OK] storing invoeren en oplossen
@@ -125,9 +148,12 @@ SELECT COUNT(*) FROM mivb.gebruiker;
 ROLLBACK;
 
 -- =====================================================================
+-- 4. Als analist
+--    Mag: het rapport en de tabellen lezen.
+--    Mag niet: gebruikers bekijken of iets wijzigen.
+-- =====================================================================
 PROMPT
 PROMPT ===== 4. Een analist (MIVB_ANALIST, rol ANALIST) =====
--- =====================================================================
 CONNECT mivb_analist/"Demo_Analist_1"@&db
 
 PROMPT [verwacht: OK] rapport ritten per uur
@@ -148,9 +174,13 @@ UPDATE mivb.lijn SET korte_naam = 'X' WHERE lijn_id = '1';
 ROLLBACK;
 
 -- =====================================================================
+-- 5. Een recht afnemen en terug geven
+--    MIVB neemt de app het recht op v_actieve_storingen af (REVOKE).
+--    De app ziet de view dan niet meer. Daarna geeft MIVB het recht
+--    terug (GRANT) en werkt het weer. Zo staat alles terug zoals in 09.
+-- =====================================================================
 PROMPT
 PROMPT ===== 5. REVOKE: een recht intrekken en terug geven =====
--- =====================================================================
 CONNECT mivb/"&mivb_pw"@&db
 REVOKE SELECT ON mivb.v_actieve_storingen FROM app_publiek;
 
@@ -165,6 +195,7 @@ CONNECT mivb_app/"Demo_App_1"@&db
 PROMPT [verwacht: OK] na GRANT werkt het weer
 SELECT COUNT(*) FROM mivb.v_actieve_storingen;
 
+-- Afsluiten: uitloggen, het logbestand sluiten en SQL*Plus verlaten
 DISCONNECT
 SPOOL OFF
 EXIT
