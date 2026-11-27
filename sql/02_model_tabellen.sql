@@ -2,18 +2,22 @@
 -- 02_model_tabellen.sql
 -- Uit te voeren als MIVB (connectie "MIVB project"), als script (F5)
 --
--- Het eigen datamodel (zie docs/datamodel.md).
--- * Primaire sleutels: de GTFS-codes zelf (natuurlijke sleutels), behalve
---   bij de eigen tabellen gebruiker, storing en storing_log (surrogaatsleutel
---   via sequence, zie 03_sequences.sql).
--- * Alle constraints krijgen een naam (pk_, fk_, uk_, ck_), zodat ze
---   herkenbaar zijn in foutmeldingen en in de data dictionary
---   (USER_CONSTRAINTS).
--- * Oracle maakt automatisch een index voor elke PK en UNIQUE-constraint,
---   maar NIET voor foreign keys. Die indexen komen in 05_indexen.sql.
+-- Hier bouwen we het eigenlijke datamodel (zie docs/datamodel.md):
+-- de nette tabellen waar de app en de analist mee werken, met de juiste
+-- datatypes en regels die verhinderen dat er onzin in komt.
+--
+-- * Sleutels: we gebruiken gewoon de GTFS-codes (bv. halte 0089).
+--   Enkel gebruiker, storing en storing_log krijgen een volgnummer
+--   (via een sequence, zie 03_sequences.sql).
+-- * Elke regel (constraint) krijgt een naam: pk_, fk_, uk_, ck_, nn_.
+--   Zo zie je in een foutmelding meteen welke regel er misloopt.
+-- * Oracle maakt zelf een index voor primaire en unieke sleutels, maar
+--   niet voor foreign keys. Die voegen we toe in 05_indexen.sql.
 -- =====================================================================
 
--- Bestaande modeltabellen verwijderen, zodat dit script herhaalbaar is
+-- 0. Opruimen
+--    Verwijdert de bestaande modeltabellen, zodat je het script opnieuw
+--    kan draaien. CASCADE CONSTRAINTS ruimt ook de foreign keys mee op.
 BEGIN
   FOR t IN (SELECT table_name FROM user_tables
             WHERE table_name IN ('STORING_LOG', 'STORING', 'FAVORIETE_HALTE',
@@ -26,15 +30,18 @@ END;
 /
 
 -- ---------------------------------------------------------------------
--- Deel 1: tabellen gevuld vanuit GTFS
+-- Deel 1: tabellen die gevuld worden met GTFS-data
 -- ---------------------------------------------------------------------
 
+-- 1. Vervoerstype: Tram, Metro of Bus
 CREATE TABLE vervoerstype (
   type_id  NUMBER(2)    CONSTRAINT pk_vervoerstype PRIMARY KEY,
   naam     VARCHAR2(20) CONSTRAINT nn_vervoerstype_naam NOT NULL,
   CONSTRAINT uk_vervoerstype_naam UNIQUE (naam)
 );
 
+-- 2. Lijn: elke tram-, metro- of buslijn
+--    Kleuren moeten een geldige hexcode van 6 tekens zijn (bv. FF0000).
 CREATE TABLE lijn (
   lijn_id        VARCHAR2(10)  CONSTRAINT pk_lijn PRIMARY KEY,
   korte_naam     VARCHAR2(10)  CONSTRAINT nn_lijn_korte_naam NOT NULL,
@@ -48,6 +55,9 @@ CREATE TABLE lijn (
   CONSTRAINT ck_lijn_tekstkleur   CHECK (REGEXP_LIKE(tekstkleur, '^[0-9A-Fa-f]{6}$'))
 );
 
+-- 3. Dienstregeling: op welke weekdagen en in welke periode er gereden wordt
+--    Per weekdag een 1 (rijdt) of 0 (rijdt niet).
+--    De einddatum mag niet voor de startdatum liggen.
 CREATE TABLE dienstregeling (
   service_id  VARCHAR2(10) CONSTRAINT pk_dienstregeling PRIMARY KEY,
   maandag     NUMBER(1) NOT NULL CONSTRAINT ck_dr_maandag   CHECK (maandag   IN (0, 1)),
@@ -62,8 +72,10 @@ CREATE TABLE dienstregeling (
   CONSTRAINT ck_dr_periode CHECK (einddatum >= startdatum)
 );
 
--- Identificerende relatie: een uitzondering bestaat enkel binnen een
--- dienstregeling, vandaar de samengestelde PK en ON DELETE CASCADE.
+-- 4. Uitzonderingen op de dienstregeling (bv. feestdagen)
+--    Type 1 = extra dag, type 2 = geschrapte dag.
+--    Een uitzondering hoort altijd bij een dienstregeling. Verdwijnt die,
+--    dan gaan de uitzonderingen mee (ON DELETE CASCADE).
 CREATE TABLE dienstregeling_uitzondering (
   service_id         VARCHAR2(10),
   datum              DATE,
@@ -71,23 +83,31 @@ CREATE TABLE dienstregeling_uitzondering (
   CONSTRAINT pk_dr_uitzondering PRIMARY KEY (service_id, datum),
   CONSTRAINT fk_dru_dienstregeling FOREIGN KEY (service_id)
     REFERENCES dienstregeling (service_id) ON DELETE CASCADE,
-  CONSTRAINT ck_dru_type CHECK (uitzonderingstype IN (1, 2))  -- 1 = extra dag, 2 = geschrapt
+  CONSTRAINT ck_dru_type CHECK (uitzonderingstype IN (1, 2))
 );
 
+-- 5. Halte: haltes, perrons en stations
+--    * halte_id is tekst, anders verdwijnt de voorloopnul (0089 -> 89).
+--    * station_id verwijst naar een andere halte: een perron hoort bij
+--      een station, en dat station staat ook in deze tabel.
+--    * locatietype (GTFS): 0 = halte/perron, 1 = station, 2 = ingang,
+--      3 = knooppunt, 4 = instapzone.
+--    * Coördinaten moeten binnen de geldige grenzen liggen.
 CREATE TABLE halte (
-  halte_id      VARCHAR2(10)  CONSTRAINT pk_halte PRIMARY KEY,  -- VARCHAR2: voorloopnullen (0089)
+  halte_id      VARCHAR2(10)  CONSTRAINT pk_halte PRIMARY KEY,
   naam_fr       VARCHAR2(100) CONSTRAINT nn_halte_naam_fr NOT NULL,
   naam_nl       VARCHAR2(100),
   breedtegraad  NUMBER(9,6)   CONSTRAINT nn_halte_lat NOT NULL,
   lengtegraad   NUMBER(9,6)   CONSTRAINT nn_halte_lon NOT NULL,
   locatietype   NUMBER(1)     DEFAULT 0 NOT NULL,
   station_id    VARCHAR2(10),
-  CONSTRAINT fk_halte_station FOREIGN KEY (station_id) REFERENCES halte (halte_id),  -- zelfverwijzing
-  CONSTRAINT ck_halte_type    CHECK (locatietype IN (0, 1, 2, 3, 4)),  -- GTFS: 0 halte/perron, 1 station, 2 ingang, 3 knooppunt, 4 instapzone
+  CONSTRAINT fk_halte_station FOREIGN KEY (station_id) REFERENCES halte (halte_id),
+  CONSTRAINT ck_halte_type    CHECK (locatietype IN (0, 1, 2, 3, 4)),
   CONSTRAINT ck_halte_lat     CHECK (breedtegraad BETWEEN -90 AND 90),
   CONSTRAINT ck_halte_lon     CHECK (lengtegraad BETWEEN -180 AND 180)
 );
 
+-- 6. Rit: één concrete rit van een lijn, in richting 0 of 1
 CREATE TABLE rit (
   rit_id      VARCHAR2(20)  CONSTRAINT pk_rit PRIMARY KEY,
   lijn_id     VARCHAR2(10)  CONSTRAINT nn_rit_lijn NOT NULL,
@@ -99,9 +119,12 @@ CREATE TABLE rit (
   CONSTRAINT ck_rit_richting       CHECK (richting IN (0, 1))
 );
 
--- De grote tabel (±1,56 miljoen rijen).
--- Tijden in seconden sinds middernacht: GTFS-tijden gaan tot 27:58:00
--- (= 100.680 s), wat een DATE niet kan voorstellen.
+-- 7. Doortocht: wanneer een rit aan een halte passeert
+--    De grootste tabel (ongeveer 1,56 miljoen rijen).
+--    Tijden staan in seconden sinds middernacht. GTFS kent tijden zoals
+--    27:58 (een nachtrit die nog bij de vorige dag hoort). Een DATE kan
+--    dat niet aan, een getal wel: 27:58 = 100 680 seconden.
+--    Vertrek mag niet voor aankomst liggen.
 CREATE TABLE doortocht (
   rit_id        VARCHAR2(20),
   volgnummer    NUMBER(3),
@@ -116,9 +139,12 @@ CREATE TABLE doortocht (
 
 -- ---------------------------------------------------------------------
 -- Deel 2: eigen tabellen van de reisinfo-app
--- De id's worden ingevuld door een sequence (zie 03_sequences.sql).
+-- Deze data komt niet uit GTFS. De id's zijn volgnummers die een
+-- sequence invult (zie 03_sequences.sql).
 -- ---------------------------------------------------------------------
 
+-- 8. Gebruiker van de app
+--    E-mail is verplicht, uniek en moet op een e-mailadres lijken.
 CREATE TABLE gebruiker (
   gebruiker_id   NUMBER(10)    CONSTRAINT pk_gebruiker PRIMARY KEY,
   email          VARCHAR2(255) CONSTRAINT nn_gebruiker_email NOT NULL,
@@ -128,7 +154,10 @@ CREATE TABLE gebruiker (
   CONSTRAINT ck_gebruiker_email CHECK (email LIKE '_%@_%._%')
 );
 
--- Koppeltabel voor de veel-op-veel-relatie gebruiker <-> halte
+-- 9. Favoriete haltes van een gebruiker
+--    Koppeltabel: een gebruiker heeft meerdere favorieten, een halte kan
+--    bij meerdere gebruikers favoriet zijn. Wordt een gebruiker verwijderd,
+--    dan gaan zijn favorieten mee (ON DELETE CASCADE).
 CREATE TABLE favoriete_halte (
   gebruiker_id   NUMBER(10),
   halte_id       VARCHAR2(10),
@@ -139,6 +168,11 @@ CREATE TABLE favoriete_halte (
   CONSTRAINT fk_fav_halte FOREIGN KEY (halte_id) REFERENCES halte (halte_id)
 );
 
+-- 10. Storing: een melding van een beheerder
+--     * Gaat over een lijn, een halte of allebei (minstens één van de twee).
+--     * Status is ACTIEF of OPGELOST.
+--     * Actief = nog geen eindtijd. Opgelost = wel een eindtijd, en die
+--       ligt niet voor de starttijd.
 CREATE TABLE storing (
   storing_id    NUMBER(10)    CONSTRAINT pk_storing PRIMARY KEY,
   lijn_id       VARCHAR2(10),
@@ -149,18 +183,17 @@ CREATE TABLE storing (
   status        VARCHAR2(10)  DEFAULT 'ACTIEF' NOT NULL,
   CONSTRAINT fk_storing_lijn  FOREIGN KEY (lijn_id)  REFERENCES lijn (lijn_id),
   CONSTRAINT fk_storing_halte FOREIGN KEY (halte_id) REFERENCES halte (halte_id),
-  -- een storing gaat over minstens een lijn of een halte
   CONSTRAINT ck_storing_doel   CHECK (lijn_id IS NOT NULL OR halte_id IS NOT NULL),
   CONSTRAINT ck_storing_status CHECK (status IN ('ACTIEF', 'OPGELOST')),
-  -- een opgeloste storing heeft een eindtijd, een actieve niet
   CONSTRAINT ck_storing_eind CHECK (
        (status = 'ACTIEF'   AND eind_tijd IS NULL)
     OR (status = 'OPGELOST' AND eind_tijd IS NOT NULL AND eind_tijd >= start_tijd))
 );
 
--- Auditlog, gevuld door een trigger (07_triggers.sql).
--- Bewust GEEN foreign key naar storing: de log moet blijven bestaan,
--- ook als de storing zelf verwijderd wordt.
+-- 11. Logboek van storingen
+--     Wordt automatisch gevuld door een trigger (07_triggers.sql).
+--     Bewust GEEN foreign key naar storing: het logboek moet blijven
+--     bestaan, ook als een storing ooit verwijderd wordt.
 CREATE TABLE storing_log (
   log_id          NUMBER(10)    CONSTRAINT pk_storing_log PRIMARY KEY,
   storing_id      NUMBER(10)    CONSTRAINT nn_log_storing NOT NULL,
@@ -173,8 +206,9 @@ CREATE TABLE storing_log (
 );
 
 -- ---------------------------------------------------------------------
--- Commentaar in de data dictionary (zichtbaar via USER_TAB_COMMENTS
--- en USER_COL_COMMENTS)
+-- 12. Beschrijvingen in de database zelf
+--     Zo kan iemand anders later opzoeken wat een tabel of kolom betekent
+--     (via USER_TAB_COMMENTS en USER_COL_COMMENTS).
 -- ---------------------------------------------------------------------
 COMMENT ON TABLE  lijn            IS 'Tram-, metro- en buslijnen van de MIVB (GTFS routes)';
 COMMENT ON TABLE  halte           IS 'Haltes, perrons en stations (GTFS stops + vertalingen)';
