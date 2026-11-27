@@ -2,18 +2,20 @@
 -- 05_indexen.sql
 -- Uit te voeren als MIVB, NA 04_transformatie.sql, als script (F5)
 --
--- Oracle maakt automatisch een index voor elke PRIMARY KEY en UNIQUE-
--- constraint, maar NIET voor foreign keys. Dit script voegt de indexen
--- toe die de use case nodig heeft.
+-- Een index werkt zoals de index achteraan een boek: in plaats van elke
+-- pagina te lezen, spring je meteen naar de juiste plek.
 --
--- Een index is niet gratis: hij neemt opslagruimte in en elke INSERT,
--- UPDATE of DELETE moet ook de index bijwerken. Daarom krijgt enkel een
--- kolom een index als er effectief op gezocht of gejoind wordt.
+-- Oracle maakt zelf een index voor primaire en unieke sleutels, maar niet
+-- voor foreign keys. Hier voegen we de indexen toe die we echt nodig hebben.
+-- Niet overal een index zetten: ze nemen plaats in, en bij elke wijziging
+-- moet ook de index bijgewerkt worden.
 --
--- De meting die het effect aantoont: tests/04_performantie_indexen.sql
+-- Het bewijs dat ze helpen: tests/04_performantie_indexen.sql
 -- =====================================================================
 
--- Bestaande indexen verwijderen, zodat dit script herhaalbaar is
+-- 0. Opruimen
+--    Verwijdert de bestaande indexen, zodat je het script opnieuw kan
+--    draaien.
 BEGIN
   FOR i IN (SELECT index_name FROM user_indexes
             WHERE index_name IN ('IDX_DOORTOCHT_HALTE', 'IDX_DOORTOCHT_HALTE_VERTREK',
@@ -26,41 +28,37 @@ END;
 
 -- ---------------------------------------------------------------------
 -- 1. De belangrijkste index: volgende vertrekken aan een halte
+--    De app vraagt vooral: "wat vertrekt er hierna aan halte X?"
+--      WHERE halte_id = :halte AND vertrek_sec >= :nu ORDER BY vertrek_sec
 --
--- Kernquery van de app:
---   WHERE halte_id = :halte AND vertrek_sec >= :nu ORDER BY vertrek_sec
---
--- Samengestelde index (halte_id, vertrek_sec):
--- * halte_id EERST: daarop wordt met = gezocht. Binnen één halte staan
---   de vertrektijden dan al gesorteerd in de index.
--- * vertrek_sec TWEEDE: Oracle kan meteen naar het juiste tijdstip
---   springen en de rijen in volgorde lezen, zonder aparte sortering.
--- * Omgekeerd (vertrek_sec, halte_id) zou veel minder goed werken: dan
---   staan alle haltes door elkaar binnen hetzelfde tijdstip.
--- * Omdat halte_id de eerste kolom is, dient deze index ook als index op
---   de foreign key fk_doortocht_halte. Een aparte index op enkel
---   halte_id is dus overbodig.
+--    * halte_id eerst: daar zoeken we exact op (=).
+--    * vertrek_sec tweede: binnen één halte staan de tijden dan al op
+--      volgorde. Oracle springt naar "nu" en leest gewoon verder, zonder
+--      apart te sorteren.
+--    * Andersom (vertrek_sec, halte_id) zou slecht werken: dan staan alle
+--      haltes door elkaar.
+--    * Omdat halte_id vooraan staat, dient deze index ook voor de foreign
+--      key naar halte. Een aparte index daarop is niet nodig.
 -- ---------------------------------------------------------------------
 CREATE INDEX idx_doortocht_halte_vertrek ON doortocht (halte_id, vertrek_sec);
 
 -- ---------------------------------------------------------------------
 -- 2. Indexen op foreign keys
+--    Waarom?
+--    * Joins over die kolom gaan sneller.
+--    * Verwijder of wijzig je een rij in de oudertabel, dan moet Oracle
+--      in de kindtabel nakijken of er nog iets naar verwijst. Zonder index
+--      leest hij de hele kindtabel en blokkeert hij die even.
 --
--- Waarom foreign keys een index nodig hebben:
--- * joins en zoekopdrachten op die kolom worden sneller;
--- * bij een DELETE of UPDATE van de ouderrij moet Oracle de kindtabel
---   controleren. Zonder index is dat een full table scan, en Oracle
---   vergrendelt dan de hele kindtabel tijdelijk (table lock).
---
--- Foreign keys die GEEN extra index nodig hebben, omdat ze al de eerste
--- kolom van een primaire sleutel zijn:
--- * doortocht.rit_id                   -> pk_doortocht (rit_id, volgnummer)
--- * dienstregeling_uitzondering.service_id -> pk_dr_uitzondering
--- * favoriete_halte.gebruiker_id       -> pk_favoriete_halte
--- * doortocht.halte_id                 -> idx_doortocht_halte_vertrek (hierboven)
+--    Deze foreign keys hebben GEEN extra index nodig, want ze staan al
+--    vooraan in een primaire sleutel of in de index hierboven:
+--    * doortocht.rit_id                       -> pk_doortocht
+--    * dienstregeling_uitzondering.service_id -> pk_dr_uitzondering
+--    * favoriete_halte.gebruiker_id           -> pk_favoriete_halte
+--    * doortocht.halte_id                     -> idx_doortocht_halte_vertrek
 -- ---------------------------------------------------------------------
 
--- Alle ritten van een lijn (rapporten per lijn, storing op een lijn)
+-- Alle ritten van een lijn
 CREATE INDEX idx_rit_lijn ON rit (lijn_id);
 
 -- Welke ritten rijden volgens een dienstregeling (vertrekken van vandaag)
@@ -69,8 +67,8 @@ CREATE INDEX idx_rit_service ON rit (service_id);
 -- Alle perrons en ingangen van een station
 CREATE INDEX idx_halte_station ON halte (station_id);
 
--- Bij hoeveel gebruikers staat een halte als favoriet
--- (de PK begint met gebruiker_id en helpt hier dus niet)
+-- Bij hoeveel gebruikers een halte favoriet is
+-- (de primaire sleutel begint met gebruiker_id, dus die helpt hier niet)
 CREATE INDEX idx_fav_halte ON favoriete_halte (halte_id);
 
 -- Storingen op een lijn of halte opzoeken
@@ -78,11 +76,10 @@ CREATE INDEX idx_storing_lijn  ON storing (lijn_id);
 CREATE INDEX idx_storing_halte ON storing (halte_id);
 
 -- ---------------------------------------------------------------------
--- Bewust GEEN index:
--- * halte(naam_fr / naam_nl): slechts 2.752 rijen. Een full table scan
---   is daar al zeer snel; een index levert bijna niets op.
--- * doortocht(vertrek_sec) alleen: zonder halte_id ervoor zou een
---   zoekopdracht op tijd nog steeds duizenden rijen van alle haltes raken.
--- * kolommen met weinig verschillende waarden, zoals rit.richting (0/1)
---   of storing.status: een B-tree-index is daar weinig selectief.
+-- 3. Bewust GEEN index op:
+--    * haltenamen: maar 2.752 haltes, alles doorlezen gaat al razendsnel.
+--    * enkel vertrek_sec: zonder halte erbij raak je nog altijd duizenden
+--      rijen van alle haltes.
+--    * kolommen met maar een paar waarden, zoals richting (0/1) of
+--      status: een index helpt daar nauwelijks.
 -- ---------------------------------------------------------------------
