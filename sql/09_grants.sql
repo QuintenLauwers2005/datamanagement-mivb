@@ -38,6 +38,9 @@ GRANT SELECT, INSERT, DELETE ON gebruiker TO app_publiek;
 GRANT UPDATE (naam)          ON gebruiker TO app_publiek;
 
 -- Favorieten: lezen, toevoegen en verwijderen
+-- halte.aantal_favorieten past zich dan vanzelf aan (trigger in 07).
+-- De app krijgt bewust GEEN UPDATE op halte: de trigger werkt met de
+-- rechten van MIVB, dus de app kan de teller niet zelf vervalsen.
 GRANT SELECT, INSERT, DELETE ON favoriete_halte TO app_publiek;
 
 -- ---------------------------------------------------------------------
@@ -49,18 +52,15 @@ GRANT SELECT, INSERT, DELETE ON favoriete_halte TO app_publiek;
 GRANT SELECT, INSERT ON storing TO beheerder;
 
 -- Storingen wijzigen, maar niet elke kolom:
--- * storing_id niet: het logboek verwijst ernaar. Verander je het id,
---   dan hangen de logregels nergens meer aan.
+-- * storing_id niet: het is het id van de storing. (Als IDENTITY-kolom
+--   met GENERATED ALWAYS kan niemand het wijzigen, maar we geven het
+--   recht ook niet.)
 -- * start_tijd niet: wanneer een storing begon, is een vast feit.
 GRANT UPDATE (lijn_id, halte_id, omschrijving, status, eind_tijd)
       ON storing TO beheerder;
 
 -- Bewust GEEN DELETE op storing: een storing wordt nooit verwijderd,
 -- enkel op OPGELOST gezet. Zo blijft de historiek bewaard.
-
--- Logboek enkel lezen. Schrijven hoeft niet: de trigger doet dat met de
--- rechten van MIVB. De beheerder kan het logboek dus niet vervalsen.
-GRANT SELECT ON storing_log TO beheerder;
 
 -- Lijnen en haltes opzoeken, en de lopende storingen bekijken
 GRANT SELECT ON lijn                TO beheerder;
@@ -70,7 +70,8 @@ GRANT SELECT ON v_actieve_storingen TO beheerder;
 -- ---------------------------------------------------------------------
 -- 3. analist (enkel lezen, geen persoonsgegevens)
 --    Mag de rapport-view, de andere views en alle dienstregelings- en
---    storingstabellen lezen.
+--    storingstabellen lezen. Via halte.aantal_favorieten ziet hij ook hoe
+--    populair een halte is, zonder te weten wie ze bewaard heeft.
 -- ---------------------------------------------------------------------
 GRANT SELECT ON v_ritten_per_lijn_per_uur   TO analist;
 GRANT SELECT ON v_vertrekken                TO analist;
@@ -83,7 +84,6 @@ GRANT SELECT ON doortocht                   TO analist;
 GRANT SELECT ON dienstregeling              TO analist;
 GRANT SELECT ON dienstregeling_uitzondering TO analist;
 GRANT SELECT ON storing                     TO analist;
-GRANT SELECT ON storing_log                 TO analist;
 
 -- Bewust GEEN rechten op gebruiker en favoriete_halte: dat zijn
 -- persoonsgegevens, en die heeft een analist niet nodig.

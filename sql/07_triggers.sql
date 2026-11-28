@@ -4,11 +4,11 @@
 --
 -- Een trigger is code die de database vanzelf uitvoert wanneer er iets
 -- met een tabel gebeurt (rij toegevoegd, gewijzigd of verwijderd).
--- We maken er twee op de tabel storing:
---   1. trg_storing_eindtijd: vult de eindtijd in als een storing
---      opgelost wordt.
---   2. trg_storing_audit: schrijft elke wijziging in het logboek
---      (storing_log).
+-- We maken er twee:
+--   1. trg_storing_eindtijd (op storing): vult de eindtijd in als een
+--      storing opgelost wordt.
+--   2. trg_favoriet_teller (op favoriete_halte): houdt per halte bij
+--      bij hoeveel gebruikers ze favoriet is (halte.aantal_favorieten).
 --
 -- Volgorde bij een wijziging:
 --   BEFORE-trigger (mag de nieuwe waarden nog aanpassen)
@@ -18,8 +18,8 @@
 --
 -- Beide triggers lopen per rij (FOR EACH ROW) en kennen dus de oude
 -- (:OLD) en nieuwe (:NEW) waarden. Een trigger zonder FOR EACH ROW loopt
--- maar één keer per opdracht en kent die waarden niet, dus daar heb je
--- niks aan voor een logboek per storing.
+-- maar één keer per opdracht en kent die waarden niet. Voor de teller
+-- moeten we per rij weten over welke halte het gaat, dus dat volstaat niet.
 --
 -- CREATE OR REPLACE: je kan het script opnieuw draaien.
 -- =====================================================================
@@ -50,39 +50,66 @@ END;
 /
 
 -- ---------------------------------------------------------------------
--- 2. Logboek bijhouden
---    Bij elke INSERT, UPDATE of DELETE op storing komt er een regel in
---    storing_log: welke storing, welke actie, oude en nieuwe status.
+-- 2. Teller van favorieten per halte
+--    Wat? halte.aantal_favorieten is een berekend veld: hetzelfde als
+--      SELECT COUNT(*) FROM favoriete_halte WHERE halte_id = ...
+--    In plaats van dat telkens te tellen, past deze trigger het getal aan
+--    bij elke wijziging:
+--      * favoriet toegevoegd  -> +1 bij die halte
+--      * favoriet verwijderd  -> -1 bij die halte
+--      * halte_id gewijzigd   -> -1 bij de oude, +1 bij de nieuwe halte
 --
---    * INSERTING / UPDATING / DELETING vertellen welke actie het was,
---      zo kan één trigger alle drie afhandelen.
---    * Bij een INSERT is er geen oude rij, bij een DELETE geen nieuwe.
---      COALESCE neemt dus gewoon het id dat er wel is.
---    * log_id, wie en wanneer vullen we niet zelf in. log_id is een
---      IDENTITY-kolom, wie en wanneer zijn standaardwaarden (USER en
---      SYSTIMESTAMP). USER is degene die de wijziging deed, niet de
---      eigenaar van de trigger.
+--    Waarom hier en niet op doortocht? Favorieten veranderen tijdens het
+--    gebruik van de app, telkens één rij tegelijk. Doortocht verandert
+--    enkel bij de import van 1,5 miljoen rijen: daar zou een trigger per
+--    rij het laden net veel trager maken.
 --
---    Waarom AFTER? De log mag pas geschreven worden als de wijziging zelf
---    gelukt is. En omdat alles in dezelfde transactie zit: wordt de
---    wijziging teruggedraaid (ROLLBACK), dan verdwijnt de logregel mee.
---    In het logboek staat dus enkel wat echt gebeurd is.
+--    Waarom nuttig?
+--      * De app kan "populaire haltes" tonen zonder te tellen.
+--      * De analist ziet hoe populair een halte is via de tabel halte,
+--        zonder toegang tot favoriete_halte (dat zijn persoonsgegevens:
+--        wie welke halte bewaart).
+--
+--    Goed om te weten:
+--      * Werkt ook bij ON DELETE CASCADE: wordt een gebruiker verwijderd,
+--        dan verdwijnen zijn favorieten, en voor elke rij loopt de trigger.
+--      * aantal = aantal + 1 gebeurt in één opdracht. Oracle vergrendelt
+--        die halte even, dus twee gebruikers tegelijk kunnen geen telling
+--        "verliezen".
+--      * De trigger werkt met de rechten van MIVB. De app hoeft dus geen
+--        UPDATE-recht op halte te hebben, en kan de teller niet zelf
+--        vervalsen.
+--      * Bij een ROLLBACK verdwijnt de aanpassing samen met de favoriet.
+--
+--    Waarom AFTER? We passen niets aan aan de favoriet zelf, we tellen
+--    enkel wat echt opgeslagen is (na de controle van PK en FK).
 -- ---------------------------------------------------------------------
-CREATE OR REPLACE TRIGGER trg_storing_audit
-AFTER INSERT OR UPDATE OR DELETE ON storing
+CREATE OR REPLACE TRIGGER trg_favoriet_teller
+AFTER INSERT OR DELETE OR UPDATE OF halte_id ON favoriete_halte
 FOR EACH ROW
-DECLARE
-  v_actie storing_log.actie%TYPE;
 BEGIN
-  IF INSERTING THEN
-    v_actie := 'INSERT';
-  ELSIF UPDATING THEN
-    v_actie := 'UPDATE';
-  ELSE
-    v_actie := 'DELETE';
+  IF INSERTING OR UPDATING THEN
+    UPDATE halte
+    SET    aantal_favorieten = aantal_favorieten + 1
+    WHERE  halte_id = :NEW.halte_id;
   END IF;
 
-  INSERT INTO storing_log (storing_id, actie, oude_status, nieuwe_status)
-  VALUES (COALESCE(:NEW.storing_id, :OLD.storing_id), v_actie, :OLD.status, :NEW.status);
+  IF DELETING OR UPDATING THEN
+    UPDATE halte
+    SET    aantal_favorieten = aantal_favorieten - 1
+    WHERE  halte_id = :OLD.halte_id;
+  END IF;
 END;
 /
+
+-- ---------------------------------------------------------------------
+-- 3. Teller één keer gelijkzetten
+--    De trigger telt enkel wijzigingen vanaf nu. Bestonden er al
+--    favorieten voor de trigger er was, dan tellen we die hier één keer
+--    echt. Na 02 en 04 zijn er geen favorieten, dan wordt alles gewoon 0.
+-- ---------------------------------------------------------------------
+UPDATE halte h
+SET    h.aantal_favorieten = (SELECT COUNT(*)
+                              FROM   favoriete_halte f
+                              WHERE  f.halte_id = h.halte_id);
+COMMIT;

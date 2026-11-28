@@ -7,7 +7,7 @@
 -- datatypes en regels die verhinderen dat er onzin in komt.
 --
 -- * Sleutels: we gebruiken gewoon de GTFS-codes (bv. halte 0089).
---   Enkel gebruiker, storing en storing_log krijgen een volgnummer
+--   Enkel gebruiker en storing krijgen een volgnummer
 --   (een IDENTITY-kolom, zie deel 2).
 -- * Elke regel (constraint) krijgt een naam: pk_, fk_, uk_, ck_, nn_.
 --   Zo zie je in een foutmelding meteen welke regel er misloopt.
@@ -18,6 +18,8 @@
 -- 0. Opruimen
 --    Verwijdert de bestaande modeltabellen, zodat je het script opnieuw
 --    kan draaien. CASCADE CONSTRAINTS ruimt ook de foreign keys mee op.
+--    STORING_LOG staat er nog bij om de oude auditlog op te ruimen in een
+--    databank die al een vorige versie van het project had.
 BEGIN
   FOR t IN (SELECT table_name FROM user_tables
             WHERE table_name IN ('STORING_LOG', 'STORING', 'FAVORIETE_HALTE',
@@ -93,6 +95,10 @@ CREATE TABLE dienstregeling_uitzondering (
 --    * locatietype (GTFS): 0 = halte/perron, 1 = station, 2 = ingang,
 --      3 = knooppunt, 4 = instapzone.
 --    * Coördinaten moeten binnen de geldige grenzen liggen.
+--    * aantal_favorieten: bij hoeveel gebruikers deze halte favoriet is.
+--      Dat is een berekend veld: je zou het ook telkens kunnen tellen in
+--      favoriete_halte. Een trigger (07_triggers.sql) houdt het bij, zodat
+--      het altijd klopt zonder te tellen. Het mag nooit negatief zijn.
 CREATE TABLE halte (
   halte_id      VARCHAR2(10)  CONSTRAINT pk_halte PRIMARY KEY,
   naam_fr       VARCHAR2(100) CONSTRAINT nn_halte_naam_fr NOT NULL,
@@ -101,10 +107,12 @@ CREATE TABLE halte (
   lengtegraad   NUMBER(9,6)   CONSTRAINT nn_halte_lon NOT NULL,
   locatietype   NUMBER(1)     DEFAULT 0 NOT NULL,
   station_id    VARCHAR2(10),
+  aantal_favorieten NUMBER(10) DEFAULT 0 NOT NULL,
   CONSTRAINT fk_halte_station FOREIGN KEY (station_id) REFERENCES halte (halte_id),
   CONSTRAINT ck_halte_type    CHECK (locatietype IN (0, 1, 2, 3, 4)),
   CONSTRAINT ck_halte_lat     CHECK (breedtegraad BETWEEN -90 AND 90),
-  CONSTRAINT ck_halte_lon     CHECK (lengtegraad BETWEEN -180 AND 180)
+  CONSTRAINT ck_halte_lon     CHECK (lengtegraad BETWEEN -180 AND 180),
+  CONSTRAINT ck_halte_fav     CHECK (aantal_favorieten >= 0)
 );
 
 -- 6. Rit: één concrete rit van een lijn, in richting 0 of 1
@@ -173,6 +181,8 @@ CREATE TABLE gebruiker (
 --    Koppeltabel: een gebruiker heeft meerdere favorieten, een halte kan
 --    bij meerdere gebruikers favoriet zijn. Wordt een gebruiker verwijderd,
 --    dan gaan zijn favorieten mee (ON DELETE CASCADE).
+--    Elke toegevoegde of verwijderde favoriet past halte.aantal_favorieten
+--    aan, via een trigger (07_triggers.sql).
 CREATE TABLE favoriete_halte (
   gebruiker_id   NUMBER(10),
   halte_id       VARCHAR2(10),
@@ -206,24 +216,8 @@ CREATE TABLE storing (
     OR (status = 'OPGELOST' AND eind_tijd IS NOT NULL AND eind_tijd >= start_tijd))
 );
 
--- 11. Logboek van storingen
---     Wordt automatisch gevuld door een trigger (07_triggers.sql).
---     Bewust GEEN foreign key naar storing: het logboek moet blijven
---     bestaan, ook als een storing ooit verwijderd wordt.
-CREATE TABLE storing_log (
-  log_id          NUMBER(10)    GENERATED ALWAYS AS IDENTITY
-                                CONSTRAINT pk_storing_log PRIMARY KEY,
-  storing_id      NUMBER(10)    CONSTRAINT nn_log_storing NOT NULL,
-  actie           VARCHAR2(10)  CONSTRAINT nn_log_actie NOT NULL,
-  oude_status     VARCHAR2(10),
-  nieuwe_status   VARCHAR2(10),
-  gewijzigd_door  VARCHAR2(128) DEFAULT USER NOT NULL,
-  gewijzigd_op    TIMESTAMP     DEFAULT SYSTIMESTAMP NOT NULL,
-  CONSTRAINT ck_log_actie CHECK (actie IN ('INSERT', 'UPDATE', 'DELETE'))
-);
-
 -- ---------------------------------------------------------------------
--- 12. Beschrijvingen in de database zelf
+-- 11. Beschrijvingen in de database zelf
 --     Zo kan iemand anders later opzoeken wat een tabel of kolom betekent
 --     (via USER_TAB_COMMENTS en USER_COL_COMMENTS).
 -- ---------------------------------------------------------------------
@@ -234,6 +228,6 @@ COMMENT ON TABLE  doortocht       IS 'Tijdstip waarop een rit een halte passeert
 COMMENT ON TABLE  dienstregeling  IS 'Op welke weekdagen en in welke periode ritten rijden (GTFS calendar)';
 COMMENT ON TABLE  dienstregeling_uitzondering IS 'Extra of geschrapte dagen (GTFS calendar_dates)';
 COMMENT ON TABLE  storing         IS 'Storingen ingevoerd door beheerders';
-COMMENT ON TABLE  storing_log     IS 'Auditlog van storingen, gevuld door een trigger';
 COMMENT ON COLUMN doortocht.vertrek_sec IS 'Seconden sinds middernacht van de dienstdag; kan groter zijn dan 86400';
 COMMENT ON COLUMN halte.station_id      IS 'Verwijst naar het station (locatietype 1) waartoe dit perron behoort';
+COMMENT ON COLUMN halte.aantal_favorieten IS 'Bij hoeveel gebruikers deze halte favoriet is; bijgehouden door trg_favoriet_teller';

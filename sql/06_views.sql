@@ -136,7 +136,7 @@ WITH READ ONLY;
 -- ---------------------------------------------------------------------
 -- 4. v_actieve_storingen: lopende storingen
 --    Toont enkel storingen die nog ACTIEF zijn, met de leesbare lijn- en
---    haltenaam erbij. Het logboek en opgeloste storingen blijven verborgen.
+--    haltenaam erbij. Opgeloste storingen blijven verborgen.
 --    LEFT JOIN, want een storing kan over enkel een lijn of enkel een
 --    halte gaan.
 -- ---------------------------------------------------------------------

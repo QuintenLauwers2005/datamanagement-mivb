@@ -42,7 +42,7 @@ WHERE  table_name NOT LIKE 'STG\_%' ESCAPE '\'
 ORDER  BY table_name;
 
 -- 5. Welke kolommen zijn een IDENTITY-kolom?
---    Verwacht: drie rijen (gebruiker_id, storing_id en log_id), allemaal
+--    Verwacht: twee rijen (gebruiker_id en storing_id), allebei
 --    met generation_type ALWAYS. In sequence_name zie je de teller die
 --    Oracle er zelf voor maakte (ISEQ$$_...).
 SELECT table_name, column_name, generation_type, sequence_name

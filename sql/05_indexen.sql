@@ -67,8 +67,11 @@ CREATE INDEX idx_rit_service ON rit (service_id);
 -- Alle perrons en ingangen van een station
 CREATE INDEX idx_halte_station ON halte (station_id);
 
--- Bij hoeveel gebruikers een halte favoriet is
+-- Favorieten per halte opzoeken
 -- (de primaire sleutel begint met gebruiker_id, dus die helpt hier niet)
+-- Nodig voor de foreign key naar halte, en voor het gelijkzetten van
+-- halte.aantal_favorieten in 07_triggers.sql. Het aantal zelf hoeft de
+-- app niet meer te tellen: dat houdt de trigger bij.
 CREATE INDEX idx_fav_halte ON favoriete_halte (halte_id);
 
 -- Storingen op een lijn of halte opzoeken

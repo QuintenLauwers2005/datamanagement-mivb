@@ -16,7 +16,6 @@ erDiagram
     halte ||--o{ favoriete_halte : "is favoriet in"
     lijn |o--o{ storing : "getroffen door"
     halte |o--o{ storing : "getroffen door"
-    storing ||..o{ storing_log : "gelogd in (geen FK)"
 
     vervoerstype {
         NUMBER type_id PK "NUMBER(2) - 0 tram, 1 metro, 3 bus"
@@ -60,6 +59,7 @@ erDiagram
         NUMBER lengtegraad "NUMBER(9,6)"
         NUMBER locatietype "NUMBER(1) - 0 halte, 1 station"
         VARCHAR2 station_id FK "VARCHAR2(10) - verwijst naar halte"
+        NUMBER aantal_favorieten "NUMBER(10) DEFAULT 0 - bijgehouden door trigger"
     }
 
     rit {
@@ -101,13 +101,4 @@ erDiagram
         VARCHAR2 status "VARCHAR2(10) DEFAULT ACTIEF, CHECK ACTIEF/OPGELOST"
     }
 
-    storing_log {
-        NUMBER log_id PK "NUMBER(10) - GENERATED ALWAYS AS IDENTITY"
-        NUMBER storing_id "bewust geen FK"
-        VARCHAR2 actie "VARCHAR2(10) - INSERT/UPDATE/DELETE"
-        VARCHAR2 oude_status "VARCHAR2(10)"
-        VARCHAR2 nieuwe_status "VARCHAR2(10)"
-        VARCHAR2 gewijzigd_door "VARCHAR2(128) DEFAULT USER"
-        TIMESTAMP gewijzigd_op "DEFAULT SYSTIMESTAMP"
-    }
 ```

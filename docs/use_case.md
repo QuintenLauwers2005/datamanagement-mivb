@@ -46,8 +46,10 @@ Het model bestaat uit twee delen:
   (69 op 22 maart): de MIVB rijdt die dag dus een zondagsdienst. Een halte kan bij een station horen.
 - **De eigen toevoegingen.** Een **gebruiker** bewaart **favoriete haltes**
   (veel-op-veel). Een **storing** treft een lijn, een halte of allebei (minstens
-  één van beide, afgedwongen met een CHECK-constraint), en elke wijziging eraan
-  komt in de **storing_log**.
+  één van beide, afgedwongen met een CHECK-constraint). Per halte houdt de
+  databank bij hoeveel gebruikers ze als favoriet bewaard hebben
+  (`aantal_favorieten`), zodat de app populaire haltes kan tonen en de analist
+  de populariteit ziet zonder te weten wie welke halte bewaart.
 
 Daarnaast staan in het schema de **staging-tabellen** (`stg_...`): een ruwe kopie
 van de GTFS-bestanden, met enkel VARCHAR2-kolommen. Ze dienen alleen voor de import;
@@ -59,7 +61,7 @@ de app en de andere gebruikers krijgen er geen rechten op.
 |---|---|
 | Snel de vertrekken aan één halte opzoeken tussen 1,5 miljoen doortochten | Indexen |
 | De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`) |
-| Een opgeloste storing krijgt automatisch een eindtijd; elke wijziging wordt gelogd | Triggers |
+| Een opgeloste storing krijgt automatisch een eindtijd; per halte staat meteen hoeveel gebruikers ze als favoriet bewaren | Triggers |
 | Elke gebruiker ziet en doet enkel wat hij nodig heeft | Security: rollen en rechten |
 | Scripts die bestaande objecten opruimen, en tests van de structuur | Data dictionary |
 
@@ -69,18 +71,18 @@ Elke groep krijgt een eigen rol, volgens het principe van **least privilege**:
 
 | Rol | Mag | Mag niet |
 |---|---|---|
-| `app_publiek` | vertrekken en actieve storingen lezen via views; gebruikers registreren, hun naam wijzigen en verwijderen; favorieten bewaren | de tabellen van de dienstregeling rechtstreeks lezen, een e-mailadres wijzigen, de auditlog zien |
-| `beheerder` | storingen invoeren en wijzigen, de auditlog lezen | storingen verwijderen, in de auditlog schrijven, gebruikersgegevens zien |
-| `analist` | alle data lezen voor rapporten | persoonsgegevens (gebruikers en favorieten) zien, iets wijzigen |
+| `app_publiek` | vertrekken en actieve storingen lezen via views; gebruikers registreren, hun naam wijzigen en verwijderen; favorieten bewaren | de tabellen van de dienstregeling rechtstreeks lezen, een e-mailadres wijzigen, de teller van favorieten zelf aanpassen |
+| `beheerder` | storingen invoeren en wijzigen | storingen verwijderen, gebruikersgegevens zien |
+| `analist` | alle data lezen voor rapporten, ook hoe populair een halte is | persoonsgegevens (gebruikers en favorieten) zien, iets wijzigen |
 
 - De app leest de **vertrekken en storingen enkel via views** (`v_vertrekken`,
   `v_actieve_storingen`); de onderliggende tabellen (rit, doortocht, dienstregeling,
   storing) ziet ze niet. Halte, lijn en vervoerstype leest ze rechtstreeks, en
   gebruiker en favoriete_halte beheert ze rechtstreeks.
 - **Kolomrechten** beperken wat er gewijzigd mag worden (bijvoorbeeld enkel de naam van een gebruiker).
-- De **auditlog** wordt enkel door een trigger gevuld en kan niet vervalst worden
-  door de app of de beheerders. De eigenaar MIVB en de DBA (SYSTEM) kunnen dat wel;
-  zij moeten dus vertrouwd worden.
+- De **teller van favorieten** wordt enkel door een trigger bijgewerkt en kan niet
+  vervalst worden door de app: die heeft geen UPDATE-recht op halte. De eigenaar
+  MIVB en de DBA (SYSTEM) kunnen dat wel; zij moeten dus vertrouwd worden.
 - **Privacy:** persoonsgegevens zijn onzichtbaar voor analisten, en een gebruiker
   kan verwijderd worden (recht op vergetelheid); zijn favorieten verdwijnen mee.
 

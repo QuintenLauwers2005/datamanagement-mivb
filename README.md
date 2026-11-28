@@ -3,7 +3,8 @@
 Een Oracle-databank op basis van de echte GTFS-dienstregeling van de MIVB (Brussel).
 De databank beantwoordt de kernvraag van een reisinfo-app: *welke vertrekken zijn er
 aan deze halte, op deze dag, vanaf dit uur?* Daarnaast kunnen reizigers favoriete
-haltes bewaren en kunnen beheerders storingen melden, met een automatische auditlog.
+haltes bewaren (met een teller per halte die een trigger bijhoudt) en kunnen
+beheerders storingen melden.
 
 Project voor het vak Data Management (EhB, 3de jaar).
 
@@ -17,7 +18,7 @@ stappen die nodig zijn om de data in het model te krijgen.
 | Data dictionary (`USER_TABLES`, `USER_INDEXES`, `USER_CONSTRAINTS`, `USER_TAB_IDENTITY_COLS`, ...) | ✔ | opruimblokken bovenaan [01](sql/01_staging_tabellen.sql), [02](sql/02_model_tabellen.sql) en [05](sql/05_indexen.sql): kijken wat er al bestaat | [02_controle_model.sql](tests/02_controle_model.sql) |
 | Indexen, met meting van het effect | ✔ | [05_indexen.sql](sql/05_indexen.sql) | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) |
 | Views | ✔ | [06_views.sql](sql/06_views.sql) | [05_controle_views.sql](tests/05_controle_views.sql) |
-| Triggers (eindtijd en auditlog) | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql) |
+| Triggers (eindtijd en teller van favorieten), met meting van het effect | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql), [09_performantie_teller.sql](tests/09_performantie_teller.sql) |
 | Security: rollen, gebruikers, least privilege | ✔ | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql), [09_grants.sql](sql/09_grants.sql) | [07_controle_security.sql](tests/07_controle_security.sql) |
 | Import via staging (SQL*Loader) | | [01_staging_tabellen.sql](sql/01_staging_tabellen.sql), [laden.ps1](load/laden.ps1) | [01_controle_staging.sql](tests/01_controle_staging.sql) |
 | Transformatie naar de juiste datatypes | | [04_transformatie.sql](sql/04_transformatie.sql) | [03_controle_transformatie.sql](tests/03_controle_transformatie.sql) |
@@ -97,7 +98,7 @@ vermelde connectie. Voer ze uit in deze volgorde:
 | [04_transformatie.sql](sql/04_transformatie.sql) | MIVB project | staging → model (duurt ongeveer een minuut) | heeft geladen staging-data nodig |
 | [05_indexen.sql](sql/05_indexen.sql) | MIVB project | indexen voor de use case | na het laden: inladen gaat sneller zonder indexen |
 | [06_views.sql](sql/06_views.sql) | MIVB project | views | lezen uit de tabellen uit 02; 09 geeft rechten op deze views |
-| [07_triggers.sql](sql/07_triggers.sql) | MIVB project | triggers op `storing` | heeft de tabellen `storing` en `storing_log` (02) nodig |
+| [07_triggers.sql](sql/07_triggers.sql) | MIVB project | triggers op `storing` en `favoriete_halte` | heeft de tabellen `storing`, `favoriete_halte` en `halte` (02) nodig |
 | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql) | Lokaal MIVB (SYSTEM) | rollen en demogebruikers | de rollen moeten bestaan voordat 09 er rechten aan kan geven |
 | [09_grants.sql](sql/09_grants.sql) | MIVB project | objectrechten per rol | heeft de views uit 06 en de rollen uit 08 nodig |
 
@@ -137,6 +138,8 @@ Wat dan niet werkt, omdat het naar bestaande lijnen en haltes verwijst:
 - de tests 01, 03, 04 en 05 geven geen of nulresultaten
 - de tests 06 en 07 voegen storingen en favorieten toe voor lijn `1` en halte `0089`;
   zonder data mislukken die met ORA-02291 (parent key not found)
+- test 09 kiest favorieten uit de bestaande haltes; zonder haltes voegt hij er
+  geen toe en valt er niets te meten
 
 ### Opnieuw beginnen van nul
 
@@ -170,9 +173,10 @@ met F5:
 | [03_controle_transformatie.sql](tests/03_controle_transformatie.sql) | 04_transformatie | aantallen staging tegenover model, omzettingen |
 | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) | 05_indexen | uitvoeringsplan en tijd zonder en met index |
 | [05_controle_views.sql](tests/05_controle_views.sql) | 06_views | resultaten van de views |
-| [06_controle_triggers.sql](tests/06_controle_triggers.sql) | 07_triggers | eindtijd en auditlog (met ROLLBACK) |
+| [06_controle_triggers.sql](tests/06_controle_triggers.sql) | 07_triggers | eindtijd en teller van favorieten (met ROLLBACK) |
 | [07_controle_security.sql](tests/07_controle_security.sql) | 09_grants | rechten per demogebruiker |
 | [08_controle_identity_recht.sql](tests/08_controle_identity_recht.sql) | 00_users_en_rollen | of een identity-kolom het recht CREATE SEQUENCE nodig heeft (met connectie Lokaal MIVB, met twee tijdelijke gebruikers) |
+| [09_performantie_teller.sql](tests/09_performantie_teller.sql) | 07_triggers | met 20.000 dummygebruikers: top 10 populairste haltes via COUNT tegenover via de teller, en de prijs van de trigger bij het inladen |
 
 ### De securitytest
 
@@ -196,7 +200,7 @@ sqlplus /nolog "@tests/07_controle_security.sql"
 | Gebruiker | Rol | Mag |
 |---|---|---|
 | `mivb_app` | app_publiek | vertrekken en storingen lezen via views, gebruikers en favorieten beheren |
-| `mivb_beheerder` | beheerder | storingen invoeren en oplossen, auditlog lezen |
+| `mivb_beheerder` | beheerder | storingen invoeren en oplossen |
 | `mivb_analist` | analist | alles lezen behalve persoonsgegevens, niets wijzigen |
 
 De demowachtwoorden staan bewust in [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql),

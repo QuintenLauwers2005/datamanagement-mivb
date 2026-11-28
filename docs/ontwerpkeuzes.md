@@ -31,7 +31,7 @@ Bij elke keuze: wat ik gekozen heb en waarom. Aanvullen tijdens het bouwen.
 
 - `gebruiker` en `favoriete_halte`: reizigers kunnen haltes bewaren (veel-op-veel via een koppeltabel).
 - `storing`: beheerders melden storingen per lijn of halte. CHECK-constraint: minstens één van beide moet ingevuld zijn.
-- `storing_log`: auditlog, gevuld door een trigger. **Bewust geen foreign key** naar `storing`: als een storing verwijderd wordt, moet de log bewaard blijven.
+- `halte.aantal_favorieten`: bij hoeveel gebruikers een halte favoriet is, bijgehouden door een trigger (zie Triggers).
 
 ## Werkwijze import
 
@@ -61,7 +61,7 @@ Bij elke keuze: wat ik gekozen heb en waarom. Aanvullen tijdens het bouwen.
 ## Datamodel (sql/02_model_tabellen.sql)
 
 - **Natuurlijke sleutels voor de GTFS-tabellen.** De GTFS-codes zijn uniek en stabiel binnen één dataset en blijven dus de primaire sleutel. Surrogaatsleutels overwogen: ze zouden `doortocht` en de indexen erop ruwweg 20 à 30 MB kleiner maken, maar elke koppeling bij de import vraagt dan een extra join op de GTFS-code. Bij deze datasetgrootte weegt die winst niet op tegen de extra complexiteit.
-- **Surrogaatsleutels voor de eigen tabellen** (gebruiker, storing, storing_log): daar bestaat geen natuurlijke code. Een e-mailadres kan veranderen en is daarom een UNIQUE-constraint, geen PK.
+- **Surrogaatsleutels voor de eigen tabellen** (gebruiker, storing): daar bestaat geen natuurlijke code. Een e-mailadres kan veranderen en is daarom een UNIQUE-constraint, geen PK.
 - **`lijn` krijgt `lange_naam_fr` en `lange_naam_nl`**, net zoals `halte`: de vertalingen bestaan voor beide.
 - **Benoemde constraints** (pk_, fk_, uk_, ck_): een fout zoals `CK_STORING_DOEL violated` zegt meteen wat er mis is, en ze zijn herkenbaar in USER_CONSTRAINTS.
 - **ON DELETE CASCADE enkel bij identificerende relaties** (rit → doortocht, dienstregeling → uitzondering, gebruiker → favoriete_halte): die rijen hebben geen betekenis zonder hun ouder. Bij de andere relaties niet: een lijn verwijderen waaraan nog ritten hangen moet geweigerd worden.
@@ -70,7 +70,7 @@ Bij elke keuze: wat ik gekozen heb en waarom. Aanvullen tijdens het bouwen.
 
 ## IDENTITY-kolommen (sql/02_model_tabellen.sql)
 
-- **IDENTITY-kolom voor de surrogaatsleutels** van gebruiker, storing en storing_log: Oracle nummert zelf, een INSERT zonder id krijgt automatisch het volgende nummer. Een aparte sequence met `DEFAULT seq.NEXTVAL` doet niets meer dan dat, en is dus een omweg: een extra object om aan te maken, op te ruimen en rechten op te geven. Er is geen sequence in het project die meer doet dan nummeren, daarom is 03_sequences.sql geschrapt.
+- **IDENTITY-kolom voor de surrogaatsleutels** van gebruiker en storing: Oracle nummert zelf, een INSERT zonder id krijgt automatisch het volgende nummer. Een aparte sequence met `DEFAULT seq.NEXTVAL` doet niets meer dan dat, en is dus een omweg: een extra object om aan te maken, op te ruimen en rechten op te geven. Er is geen sequence in het project die meer doet dan nummeren, daarom is 03_sequences.sql geschrapt.
 - **GENERATED ALWAYS en niet BY DEFAULT:** met ALWAYS kiest Oracle het id altijd zelf; een INSERT met een eigen id geeft ORA-32795. Met BY DEFAULT mag je zelf een id meegeven, maar dan kan dat later botsen met een nummer dat Oracle zelf uitdeelt (ORA-00001). Geen enkele toepassing heeft een reden om zelf een id te kiezen, en de tabellen worden nooit uit een andere bron met bestaande id's geladen. ALWAYS sluit die fout dus volledig uit. Getest in tests/02_controle_model.sql.
 - **Geen extra rechten nodig om rijen toe te voegen:** wie INSERT heeft op de tabel, kan rijen toevoegen. Bij een `DEFAULT seq.NEXTVAL` is dat anders: volgens de documentatie van CREATE TABLE heeft wie zo'n DEFAULT gebruikt "the INSERT privilege on the table and the SELECT privilege on the sequence" nodig. Een identity-kolom mag niet gecombineerd worden met een DEFAULT, en voor de interne sequence vermeldt de documentatie geen apart recht. tests/07_controle_security.sql bevestigt dat in de praktijk (zie 09_grants.sql).
 - **CREATE SEQUENCE blijft nodig voor MIVB:** de documentatie van CREATE TABLE noemt bij de vereisten enkel het recht CREATE TABLE. In de praktijk klopt dat niet: een gebruiker met enkel CREATE SESSION en CREATE TABLE krijgt ORA-01031 (insufficient privileges) bij een CREATE TABLE met een identity-kolom; met CREATE SEQUENCE erbij lukt dezelfde opdracht wel. Oracle maakt voor de identity-kolom intern een sequence aan, en daarvoor gebruikt hij het recht van de eigenaar. Getest met twee tijdelijke gebruikers in tests/08_controle_identity_recht.sql (Oracle Database 21c XE). Daarom houdt 00_users_en_rollen.sql CREATE SEQUENCE in de rechten van MIVB, ook al maakt het project zelf geen sequences meer aan. Wie daarna rijen toevoegt, heeft dat recht niet nodig (zie hieronder).
@@ -155,7 +155,7 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
   - `v_actieve_dienst`: rekent calendar (periode + weekdagen) en calendar_dates (uitzonderingen) om naar een lijst (datum, service_id). Bouwsteen voor de andere views.
   - `v_vertrekken`: hoofdview van de app, alle vertrekken per halte en dienstdag met lijn, bestemming en echt vertrekmoment.
   - `v_ritten_per_lijn_per_uur`: rapport voor de analist.
-  - `v_actieve_storingen`: lopende storingen met leesbare namen, zonder de interne historiek.
+  - `v_actieve_storingen`: lopende storingen met leesbare namen, zonder de opgeloste storingen.
 - **Geen view "vertrekken van vandaag":** de dataset loopt van 16/03 tot 12/04/2026, dus een filter op SYSDATE zou nu niets tonen. De views werken voor elke datum; de app geeft de datum mee. In een echte omgeving wordt de GTFS-feed wekelijks vernieuwd, en valt vandaag altijd binnen de periode.
 - **Weekdag via `datum - TRUNC(datum, 'IW')`:** geeft 0 (maandag) tot 6 (zondag), onafhankelijk van de taalinstellingen. `TO_CHAR(datum, 'D')` hangt af van NLS_TERRITORY: in België is maandag 1, in de VS is zondag 1.
 - **Datums genereren met `CONNECT BY LEVEL`:** één rij per dag tussen de vroegste start- en laatste einddatum, zonder een aparte kalendertabel.
@@ -170,17 +170,50 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 
 ## Triggers (sql/07_triggers.sql)
 
-- **Twee triggers op storing**, allebei rij-triggers (FOR EACH ROW):
-  - `trg_storing_eindtijd` (BEFORE UPDATE OF status): vult de eindtijd in wanneer een storing op OPGELOST gezet wordt, en maakt ze weer leeg bij heropenen.
-  - `trg_storing_audit` (AFTER INSERT OR UPDATE OR DELETE): schrijft elke wijziging met oude en nieuwe status weg in storing_log.
+- **Twee rij-triggers (FOR EACH ROW):**
+  - `trg_storing_eindtijd` (BEFORE UPDATE OF status, op storing): vult de eindtijd in wanneer een storing op OPGELOST gezet wordt, en maakt ze weer leeg bij heropenen.
+  - `trg_favoriet_teller` (AFTER INSERT OR DELETE OR UPDATE OF halte_id, op favoriete_halte): houdt `halte.aantal_favorieten` bij, +1 of -1 per favoriet.
 - **BEFORE voor de eindtijd:** enkel in een BEFORE-trigger kan :NEW nog aangepast worden voor de rij weggeschreven wordt. De constraint ck_storing_eind eist een eindtijd bij een opgeloste storing; dankzij de trigger volstaat het dat de beheerder enkel de status wijzigt. De constraint blijft de echte garantie, de trigger maakt het gebruiksvriendelijk.
-- **AFTER voor de audit:** de log wordt pas geschreven als de wijziging zelf gelukt is, en ziet de definitieve waarden (ook de eindtijd die de BEFORE-trigger invulde).
-- **Rij-trigger en geen statement-trigger:** een statement-trigger wordt maar één keer per SQL-statement uitgevoerd en kent :OLD en :NEW niet. Een UPDATE van twee storingen tegelijk moet twee logregels opleveren (getest in tests/06_controle_triggers.sql).
-- **Eén trigger voor drie acties:** INSERTING, UPDATING en DELETING bepalen de actie. Bij INSERT is :OLD leeg, bij DELETE :NEW, vandaar `COALESCE(:NEW.storing_id, :OLD.storing_id)`.
-- **De tabel doet de rest:** log_id (IDENTITY), gewijzigd_door (DEFAULT USER) en gewijzigd_op (DEFAULT SYSTIMESTAMP) worden niet door de trigger ingevuld. USER is de gebruiker die de wijziging uitvoert, niet de eigenaar van de trigger: zo zie je welke beheerder iets veranderde.
-- **Log in dezelfde transactie:** bij een ROLLBACK verdwijnt de logregel samen met de wijziging. Zo wordt enkel gelogd wat echt gebeurd is. Alternatief: een autonomous transaction (PRAGMA AUTONOMOUS_TRANSACTION) zou ook pogingen loggen die teruggedraaid worden; dat is nuttig voor beveiligingsaudits, maar hier niet gewenst.
-- **Tijden in UTC:** SYSTIMESTAMP geeft de tijd van de databaseserver, en die draait in UTC (de test toonde 14:43 terwijl het in België 15:43 was). Bewust zo gelaten: opslaan in UTC en pas bij weergave omzetten naar Europe/Brussels voorkomt verwarring bij de overgang tussen zomer- en wintertijd. Omzetten kan met `FROM_TZ(gewijzigd_op, 'UTC') AT TIME ZONE 'Europe/Brussels'`.
-- **Geen foreign key van storing_log naar storing:** na een DELETE blijft de log bestaan, ook de regel die de verwijdering zelf vastlegt.
+- **De auditlog is geschrapt.** Vroeger schreef `trg_storing_audit` elke INSERT, UPDATE en DELETE op storing weg in een tabel storing_log. Er was geen concrete audit-nood in de use case: niemand moet nagaan wie een storing wanneer wijzigde, en het belangrijkste feit (wanneer een storing opgelost is) staat al in eind_tijd. Een tabel die elke mogelijke wijziging bijhoudt, voegde dus vooral complexiteit toe.
+- **In de plaats: een berekend veld voor performantie.** `halte.aantal_favorieten` is wat `SELECT COUNT(*) FROM favoriete_halte WHERE halte_id = ...` zou geven. De trigger houdt het bij, zodat de app populaire haltes kan tonen zonder te tellen.
+- **Waarom op favoriete_halte en niet op doortocht:** favorieten veranderen tijdens het gebruik van de app, telkens één rij per keer. Doortocht verandert enkel bij de import van 1,5 miljoen rijen; daar zou een trigger per rij het laden fors vertragen. Voor statische data die zwaar geaggregeerd wordt (zoals v_ritten_per_lijn_per_uur of v_actieve_dienst), past eerder een materialized view die bij de import ververst wordt (zie Views).
+- **Bijkomend voordeel voor de privacy:** de analist ziet hoe populair een halte is via de tabel halte, zonder rechten op favoriete_halte, waarin staat wie welke halte bewaart.
+- **AFTER voor de teller:** de trigger past de favoriet zelf niet aan, maar een andere tabel. Hij telt enkel wat de controles (PK, FK) doorstaan heeft. Mislukt een INSERT toch (bv. een dubbele favoriet, ORA-00001), dan draait Oracle de hele opdracht terug, ook de aanpassing door de trigger (getest in tests/06_controle_triggers.sql).
+- **Rij-trigger en geen statement-trigger:** een statement-trigger loopt één keer per opdracht en kent :OLD en :NEW niet, dus weet niet over welke halte het gaat. Eén INSERT ... SELECT van twee favorieten moet de teller met 2 verhogen (getest).
+- **ON DELETE CASCADE:** wordt een gebruiker verwijderd, dan verdwijnen zijn favorieten via de cascade, en ook dan loopt de trigger per rij. De teller blijft dus kloppen bij het recht op vergetelheid (getest).
+- **+1/-1 in plaats van opnieuw tellen:** `aantal_favorieten = aantal_favorieten + 1` raakt één rij via de primaire sleutel. Omdat het in één opdracht gebeurt, vergrendelt Oracle die halte; twee gebruikers tegelijk kunnen geen telling verliezen.
+- **Eenmalig gelijkzetten:** 07_triggers.sql telt na het aanmaken van de trigger één keer alle bestaande favorieten. Zo klopt de teller ook als de trigger er pas komt nadat er al favorieten zijn.
+- **Definer rights:** de trigger werkt met de rechten van MIVB. De app heeft geen UPDATE-recht op halte nodig en kan de teller dus niet zelf vervalsen (getest in tests/07_controle_security.sql). Een CHECK-constraint (`ck_halte_fav`) verbiedt een negatieve teller.
+- **In dezelfde transactie:** bij een ROLLBACK verdwijnt de aanpassing van de teller samen met de favoriet.
+
+### Meting (tests/09_performantie_teller.sql)
+
+Of de teller iets oplevert, moest getest worden. Met een lege favoriete_halte valt er niets te winnen, dus maakt de test dummydata: 20.000 gebruikers die elk 25 keer een halte kiezen, scheef verdeeld zodat sommige haltes veel populairder zijn (Montgomery ±17.000, Simonis ±7.700, ...). Na het weghalen van dubbels zijn dat ±470.000 favorieten. Na afloop verdwijnt alles weer.
+
+**De winst: de 10 populairste haltes opvragen.** Tweede ronde gemeten, net als bij de indexen:
+
+| Manier | Toegangspad (EXPLAIN PLAN) | Geschatte kost | Tijd voor 50 keer de top 10 |
+|---|---|---|---|
+| A. Tellen (`COUNT(*) ... GROUP BY` op favoriete_halte) | TABLE ACCESS FULL op favoriete_halte (470K rijen), HASH JOIN met halte, HASH GROUP BY, WINDOW SORT | 7021 | 1,00 s en 1,03 s |
+| B. Teller lezen (`halte.aantal_favorieten`) | TABLE ACCESS FULL op halte (2.752 rijen), WINDOW SORT | 8 | 0,00 s en 0,01 s |
+
+- Beide manieren gaven telkens exact dezelfde top 10, en na het inladen klopte de teller bij alle 2.752 haltes (`haltes_fout = 0`).
+- B is ongeveer 100 keer sneller in tijd en ongeveer 900 keer goedkoper in geschatte kost. Belangrijker is de schaalbaarheid: A hangt af van het aantal favorieten en wordt trager naarmate de app meer gebruikers krijgt, B hangt enkel af van het aantal haltes.
+- Voor de favorieten van één halte is het verschil kleiner, omdat idx_fav_halte die al snel vindt (niet gemeten). De winst zit vooral in de rangschikking over alle haltes.
+
+**De prijs: favorieten inladen.** Dezelfde ±470.000 favorieten in één INSERT ... SELECT, eerst met de trigger uit, daarna met de trigger aan. Drie runs:
+
+| Run | Zonder trigger | Met trigger |
+|---|---|---|
+| 1 | 15,68 s | 44,33 s |
+| 2 | 25,09 s | 40,55 s |
+| 3 | 21,76 s | 41,12 s |
+
+- Met de trigger duurt massaal inladen ongeveer 1,5 à 3 keer langer: per favoriet doet Oracle ook nog een UPDATE op halte. De tijden zonder trigger schommelen tussen de runs, de tijden met trigger zijn stabieler (±40–44 s).
+- In de app komt een favoriet één voor één binnen; daar is die extra UPDATE via de primaire sleutel niet merkbaar. Dit bevestigt waarom de teller op favoriete_halte staat en niet op doortocht: bij de import van 1,5 miljoen doortochten zou die vertraging wel voelbaar zijn.
+- Daarom zet de test de trigger zelf uit bij het opruimen van de dummydata, en zet daarna de teller in één keer gelijk. Bij een grote eenmalige import is dat de betere aanpak.
+
+**Fout in de eerste versie van de meting.** De eerste run gaf voor A "0,00 s voor 50 keer", wat onmogelijk is voor een GROUP BY over 470.000 rijen. Oorzaak: de procedure vergeleek `p_manier = 'A'`, maar kreeg de tekst `'A. Tellen ...'` mee, waardoor ook bij A de query van B liep. Na de correctie (`LIKE 'A%'`) gaf A 1,00 s. Een verdacht resultaat dus eerst nakijken voor je het gelooft.
 
 ## Security (sql/08_rollen_en_gebruikers.sql en sql/09_grants.sql)
 
@@ -189,7 +222,7 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 | Rol | Gebruiker | Wie | Mag |
 |---|---|---|---|
 | app_publiek | mivb_app | de reisinfo-app | vertrekken en actieve storingen lezen (via views), haltes en lijnen lezen, gebruikers registreren/verwijderen, naam wijzigen, favorieten bewaren |
-| beheerder | mivb_beheerder | medewerker storingen | storingen invoeren en wijzigen (niet verwijderen), auditlog lezen, lijnen en haltes opzoeken |
+| beheerder | mivb_beheerder | medewerker storingen | storingen invoeren en wijzigen (niet verwijderen), lijnen en haltes opzoeken |
 | analist | mivb_analist | rapportering | alles lezen behalve persoonsgegevens, niets wijzigen |
 
 - **Twee scripts, twee gebruikers:** rollen en gebruikers aanmaken vraagt systeemprivileges (CREATE ROLE, CREATE USER), dus dat doet SYSTEM. Objectrechten geeft MIVB, de eigenaar van de objecten. MIVB zelf heeft geen DBA-rechten.
@@ -198,7 +231,7 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 - **Views als beveiligingslaag:** de app krijgt geen rechten op doortocht, rit of dienstregeling, enkel op v_vertrekken. Ze kan de logica (actieve dienst, eindhalte weglaten) dus niet omzeilen, en ziet enkel de kolommen die de view toont.
 - **Kolomrechten:** de app mag van gebruiker enkel de naam wijzigen, niet het e-mailadres. De beheerder mag storing_id en start_tijd van een storing niet wijzigen.
 - **Geen DELETE op storing voor de beheerder:** een storing wordt opgelost, niet verwijderd, zodat de historiek bewaard blijft.
-- **Auditlog niet te vervalsen:** de beheerder mag storing_log lezen, maar niet schrijven. De trigger schrijft erin met de rechten van zijn eigenaar (definer rights), dus de beheerder heeft geen INSERT-recht nodig. `gewijzigd_door` toont toch de beheerder, omdat USER de ingelogde gebruiker is.
+- **Teller niet te vervalsen:** de app mag favorieten toevoegen en verwijderen, maar heeft geen UPDATE-recht op halte. De trigger past halte.aantal_favorieten aan met de rechten van zijn eigenaar (definer rights).
 - **Geen rechten op sequences nodig:** de id's zijn IDENTITY-kolommen. INSERT op de tabel volstaat; bij een `DEFAULT seq.NEXTVAL` zou de gebruiker ook SELECT op die sequence nodig hebben. Dat het werkt, toont tests/07_controle_security.sql: de app voegt een gebruiker toe en de beheerder een storing.
 - **Privacy:** de analist ziet gebruiker en favoriete_halte niet: e-mailadressen zijn persoonsgegevens die hij voor rapporten niet nodig heeft. De app mag een gebruiker verwijderen (recht op vergetelheid, GDPR); de favorieten verdwijnen mee via ON DELETE CASCADE.
 - **ORA-00942 tegenover ORA-01031:** zonder enig recht op een object meldt Oracle dat het niet bestaat (ORA-00942), zodat een gebruiker zelfs niet te weten komt welke tabellen er zijn. Met SELECT maar zonder bv. UPDATE volgt ORA-01031 (insufficient privileges).

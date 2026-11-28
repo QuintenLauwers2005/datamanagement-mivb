@@ -40,10 +40,8 @@ COLUMN privilege       FORMAT A10
 COLUMN lijn            FORMAT A5
 COLUMN bestemming      FORMAT A20
 COLUMN vertrektijd_gtfs FORMAT A8
-COLUMN actie           FORMAT A7
-COLUMN oude_status     FORMAT A10
-COLUMN nieuwe_status   FORMAT A10
-COLUMN gewijzigd_door  FORMAT A16
+COLUMN halte_id        FORMAT A8
+COLUMN naam_fr         FORMAT A30
 
 -- Alle uitvoer ook naar een bestand schrijven
 SPOOL load/logs/security_test.txt
@@ -78,9 +76,12 @@ ORDER  BY grantee, table_name, column_name;
 -- =====================================================================
 -- 2. Als de app
 --    Mag: vertrekken via de view, gebruikers en favorieten bewaren,
---         de naam van een gebruiker wijzigen.
---    Mag niet: het e-mailadres wijzigen, de tabel doortocht of het
---              logboek rechtstreeks lezen.
+--         de naam van een gebruiker wijzigen. Bij een nieuwe favoriet
+--         verhoogt de trigger halte.aantal_favorieten, ook al heeft de
+--         app geen UPDATE-recht op halte (de trigger werkt met de rechten
+--         van MIVB).
+--    Mag niet: het e-mailadres wijzigen, de tabel doortocht rechtstreeks
+--              lezen, de teller van favorieten zelf aanpassen.
 -- =====================================================================
 PROMPT
 PROMPT ===== 2. De app (MIVB_APP, rol APP_PUBLIEK) =====
@@ -98,6 +99,12 @@ INSERT INTO mivb.gebruiker (email, naam) VALUES ('reiziger@test.be', 'Reiziger')
 INSERT INTO mivb.favoriete_halte (gebruiker_id, halte_id)
 SELECT gebruiker_id, '0089' FROM mivb.gebruiker WHERE email = 'reiziger@test.be';
 
+PROMPT [verwacht: OK] de teller van halte 0089 is mee verhoogd (normaal naar 1)
+SELECT halte_id, aantal_favorieten FROM mivb.halte WHERE halte_id = '0089';
+
+PROMPT [verwacht: ORA-01031] de teller zelf aanpassen mag niet (enkel de trigger doet dat)
+UPDATE mivb.halte SET aantal_favorieten = 999 WHERE halte_id = '0089';
+
 PROMPT [verwacht: OK] naam wijzigen (kolomrecht op naam)
 UPDATE mivb.gebruiker SET naam = 'Reiziger Twee' WHERE email = 'reiziger@test.be';
 
@@ -107,18 +114,13 @@ UPDATE mivb.gebruiker SET email = 'ander@test.be' WHERE email = 'reiziger@test.b
 PROMPT [verwacht: ORA-00942] doortocht is enkel bereikbaar via de view
 SELECT COUNT(*) FROM mivb.doortocht;
 
-PROMPT [verwacht: ORA-00942] de auditlog is intern
-SELECT COUNT(*) FROM mivb.storing_log;
-
 ROLLBACK;
 
 -- =====================================================================
 -- 3. Als beheerder
---    Mag: storingen invoeren en oplossen, het logboek lezen. Daar moet
---         MIVB_BEHEERDER als wijziger staan (en niet MIVB, de eigenaar
---         van de trigger).
---    Mag niet: storingen verwijderen, de starttijd wijzigen, zelf in het
---              logboek schrijven, gebruikers bekijken.
+--    Mag: storingen invoeren en oplossen (de eindtijd vult de trigger in).
+--    Mag niet: storingen verwijderen, de starttijd wijzigen, gebruikers
+--              bekijken.
 -- =====================================================================
 PROMPT
 PROMPT ===== 3. Een beheerder (MIVB_BEHEERDER, rol BEHEERDER) =====
@@ -128,20 +130,14 @@ PROMPT [verwacht: OK] storing invoeren en oplossen
 INSERT INTO mivb.storing (lijn_id, omschrijving) VALUES ('1', 'Test security: metro 1 onderbroken');
 UPDATE mivb.storing SET status = 'OPGELOST' WHERE omschrijving LIKE 'Test security%';
 
-PROMPT [verwacht: OK] de auditlog lezen: GEWIJZIGD_DOOR is nu MIVB_BEHEERDER
-SELECT actie, oude_status, nieuwe_status, gewijzigd_door
-FROM   mivb.storing_log
-WHERE  storing_id = (SELECT storing_id FROM mivb.storing WHERE omschrijving LIKE 'Test security%')
-ORDER  BY log_id;
+PROMPT [verwacht: OK] de opgeloste storing heeft automatisch een eindtijd
+SELECT status, eind_tijd FROM mivb.storing WHERE omschrijving LIKE 'Test security%';
 
 PROMPT [verwacht: ORA-01031] storingen verwijderen mag niet
 DELETE FROM mivb.storing WHERE omschrijving LIKE 'Test security%';
 
 PROMPT [verwacht: ORA-01031] de starttijd wijzigen mag niet (geen kolomrecht)
 UPDATE mivb.storing SET start_tijd = SYSTIMESTAMP WHERE omschrijving LIKE 'Test security%';
-
-PROMPT [verwacht: ORA-01031] zelf in de auditlog schrijven mag niet
-INSERT INTO mivb.storing_log (storing_id, actie) VALUES (1, 'DELETE');
 
 PROMPT [verwacht: ORA-00942] gebruikersgegevens zijn onzichtbaar
 SELECT COUNT(*) FROM mivb.gebruiker;
@@ -150,8 +146,10 @@ ROLLBACK;
 
 -- =====================================================================
 -- 4. Als analist
---    Mag: het rapport en de tabellen lezen.
---    Mag niet: gebruikers bekijken of iets wijzigen.
+--    Mag: het rapport en de tabellen lezen, en zien hoe populair een
+--         halte is (halte.aantal_favorieten).
+--    Mag niet: gebruikers of favorieten bekijken (wie welke halte
+--              bewaart), of iets wijzigen.
 -- =====================================================================
 PROMPT
 PROMPT ===== 4. Een analist (MIVB_ANALIST, rol ANALIST) =====
@@ -166,8 +164,17 @@ ORDER  BY uur;
 PROMPT [verwacht: OK] rechtstreeks op de tabellen lezen
 SELECT COUNT(*) AS doortochten FROM mivb.doortocht;
 
+PROMPT [verwacht: OK] populairste haltes, zonder persoonsgegevens
+SELECT halte_id, naam_fr, aantal_favorieten
+FROM   mivb.halte
+ORDER  BY aantal_favorieten DESC, halte_id
+FETCH FIRST 3 ROWS ONLY;
+
 PROMPT [verwacht: ORA-00942] persoonsgegevens zijn onzichtbaar
 SELECT COUNT(*) FROM mivb.gebruiker;
+
+PROMPT [verwacht: ORA-00942] wie welke halte bewaart, is ook onzichtbaar
+SELECT COUNT(*) FROM mivb.favoriete_halte;
 
 PROMPT [verwacht: ORA-01031] een analist wijzigt niets
 UPDATE mivb.lijn SET korte_naam = 'X' WHERE lijn_id = '1';

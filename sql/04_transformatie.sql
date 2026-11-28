@@ -10,7 +10,7 @@
 --   * vertalingen       -> naam_fr en naam_nl
 --
 -- Je kan het script opnieuw draaien: het maakt de tabellen eerst leeg.
--- Let op: daarbij verdwijnen ook favorieten en storingen, want die
+-- Let op: daarbij verdwijne§n ook favorieten en storingen, want die
 -- verwijzen naar haltes en lijnen.
 -- Duurt ongeveer een minuut (vooral door de 1,5 miljoen doortochten).
 -- =====================================================================
@@ -29,8 +29,9 @@ ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,';
 --      geen enkele tabel naar doortocht verwijst.
 --    * Bij halte eerst station_id leegmaken, want haltes verwijzen naar
 --      elkaar (perron -> station).
---    * Het wissen van storingen laat de logboek-trigger (script 07) wel
---      een DELETE-regel in storing_log schrijven.
+--    * Het wissen van favorieten laat de teller-trigger (script 07) wel
+--      lopen: die zet halte.aantal_favorieten terug op 0. Geen probleem,
+--      de haltes worden meteen daarna toch gewist.
 -- ---------------------------------------------------------------------
 TRUNCATE TABLE doortocht;
 DELETE FROM favoriete_halte;
