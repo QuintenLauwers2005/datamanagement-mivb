@@ -183,8 +183,8 @@ met F5:
 | [06_controle_triggers.sql](tests/06_controle_triggers.sql) | 07_triggers | eindtijd en teller van favorieten (met ROLLBACK) |
 | [07_controle_security.sql](tests/07_controle_security.sql) | 09_grants | rechten per demogebruiker |
 | [08_controle_identity_recht.sql](tests/08_controle_identity_recht.sql) | 00_users_en_rollen | of een identity-kolom het recht CREATE SEQUENCE nodig heeft (met connectie Lokaal MIVB, met twee tijdelijke gebruikers) |
-| [10_performantie_mv.sql](tests/10_performantie_mv.sql) | 06_views | de actieve diensten als gewone view tegenover als materialized view: schatting, plan, tijd, en wat er gebeurt als je vergeet te verversen |
 | [09_performantie_teller.sql](tests/09_performantie_teller.sql) | 07_triggers | met 20.000 dummygebruikers: top 10 populairste haltes via COUNT tegenover via de teller, en de prijs van de trigger bij het inladen |
+| [10_performantie_mv.sql](tests/10_performantie_mv.sql) | 06_views | de actieve diensten als gewone view tegenover als materialized view: schatting, plan, tijd, en wat er gebeurt als je vergeet te verversen |
 
 ### De securitytest
 
