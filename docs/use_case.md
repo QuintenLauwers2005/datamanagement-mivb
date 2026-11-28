@@ -60,7 +60,7 @@ de app en de andere gebruikers krijgen er geen rechten op.
 | Feature | Concept uit de les |
 |---|---|
 | Snel de vertrekken aan één halte opzoeken tussen 1,5 miljoen doortochten | Indexen |
-| De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`), alleen-lezen met `WITH READ ONLY` |
+| De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`), alleen-lezen met `WITH READ ONLY`; de actieve diensten per dag als materialized view, ververst bij elke import |
 | Een opgeloste storing krijgt automatisch een eindtijd (uitgebreide check samen met `ck_storing_eind`); per halte staat meteen hoeveel gebruikers ze als favoriet bewaren | Triggers |
 | Elke gebruiker ziet en doet enkel wat hij nodig heeft | Security: rollen en rechten |
 

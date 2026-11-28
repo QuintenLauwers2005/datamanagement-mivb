@@ -20,7 +20,12 @@
 --    kan draaien. CASCADE CONSTRAINTS ruimt ook de foreign keys mee op.
 --    STORING_LOG staat er nog bij om de oude auditlog op te ruimen in een
 --    databank die al een vorige versie van het project had.
+--    De materialized view uit 06 hangt van deze tabellen af, dus die gaat
+--    eerst weg. 06 maakt ze opnieuw.
 BEGIN
+  FOR m IN (SELECT mview_name FROM user_mviews WHERE mview_name = 'MV_ACTIEVE_DIENST') LOOP
+    EXECUTE IMMEDIATE 'DROP MATERIALIZED VIEW ' || m.mview_name;
+  END LOOP;
   FOR t IN (SELECT table_name FROM user_tables
             WHERE table_name IN ('STORING_LOG', 'STORING', 'FAVORIETE_HALTE',
                                  'GEBRUIKER', 'DOORTOCHT', 'RIT', 'HALTE',

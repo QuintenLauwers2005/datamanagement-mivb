@@ -16,7 +16,7 @@ stappen die nodig zijn om de data in het model te krijgen.
 | Concept | Leerstof | Script | Test |
 |---|---|---|---|
 | Indexen, met meting van het effect | ✔ | [05_indexen.sql](sql/05_indexen.sql) | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) |
-| Views, alleen-lezen (`WITH READ ONLY`) | ✔ | [06_views.sql](sql/06_views.sql) | [05_controle_views.sql](tests/05_controle_views.sql) |
+| Views, alleen-lezen (`WITH READ ONLY`), en een materialized view voor de actieve diensten, met meting van het effect | ✔ | [06_views.sql](sql/06_views.sql), verversen in [04_transformatie.sql](sql/04_transformatie.sql) | [05_controle_views.sql](tests/05_controle_views.sql), [10_performantie_mv.sql](tests/10_performantie_mv.sql) |
 | Triggers: de eindtijd als uitgebreide check samen met `ck_storing_eind` (status en eindtijd), en de teller van favorieten met meting van het effect | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql), [09_performantie_teller.sql](tests/09_performantie_teller.sql) |
 | Security: rollen, gebruikers, least privilege, kolomrechten, rechten op views met `WITH READ ONLY` | ✔ | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql), [09_grants.sql](sql/09_grants.sql) | [07_controle_security.sql](tests/07_controle_security.sql) |
 | Import via staging (SQL*Loader) | | [01_staging_tabellen.sql](sql/01_staging_tabellen.sql), [laden.ps1](load/laden.ps1) | [01_controle_staging.sql](tests/01_controle_staging.sql) |
@@ -100,7 +100,7 @@ vermelde connectie. Voer ze uit in deze volgorde:
 | [laden.ps1](load/laden.ps1) | PowerShell | laadt `data/raw` in de staging-tabellen | heeft de staging-tabellen uit 01 nodig |
 | [04_transformatie.sql](sql/04_transformatie.sql) | MIVB project | staging → model (duurt ongeveer een minuut) | heeft geladen staging-data nodig |
 | [05_indexen.sql](sql/05_indexen.sql) | MIVB project | indexen voor de use case | na het laden: inladen gaat sneller zonder indexen |
-| [06_views.sql](sql/06_views.sql) | MIVB project | views | lezen uit de tabellen uit 02; 09 geeft rechten op deze views |
+| [06_views.sql](sql/06_views.sql) | MIVB project | views en de materialized view `mv_actieve_dienst` | lezen uit de tabellen uit 02; 09 geeft rechten op deze views |
 | [07_triggers.sql](sql/07_triggers.sql) | MIVB project | triggers op `storing` en `favoriete_halte` | heeft de tabellen `storing`, `favoriete_halte` en `halte` (02) nodig |
 | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql) | Lokaal MIVB (SYSTEM) | rollen en demogebruikers | de rollen moeten bestaan voordat 09 er rechten aan kan geven |
 | [09_grants.sql](sql/09_grants.sql) | MIVB project | objectrechten per rol | heeft de views uit 06 en de rollen uit 08 nodig |
@@ -117,10 +117,14 @@ Alle scripts zijn herhaalbaar. Let op drie afhankelijkheden:
 
 - `02_model_tabellen.sql` dropt de modeltabellen en maakt ze opnieuw aan. Daarmee
   verdwijnt niet alleen de data, maar ook alles wat aan die tabellen vastzit: de
-  indexen (05), de triggers (07) en de rechten (09). De views (06) blijven bestaan,
-  maar worden ongeldig; Oracle compileert ze bij het volgende gebruik vanzelf
-  opnieuw. Voer na 02 dus altijd opnieuw uit: **04 → 05 → 07 → 09**, en pas daarna
-  de tests. Zonder 05 geeft de performantietest heel andere cijfers.
+  indexen (05), de triggers (07) en de rechten (09). Ook de materialized view
+  `mv_actieve_dienst` (06) ruimt 02 op, want die hangt van de tabellen af. Voer na
+  02 dus altijd opnieuw uit: **04 → 05 → 06 → 07 → 09**, en pas daarna de tests.
+  Zonder 05 geeft de performantietest heel andere cijfers.
+- `04_transformatie.sql` ververst op het einde `mv_actieve_dienst`. Pas je de
+  dienstregeling op een andere manier aan, ververs ze dan zelf met
+  `EXEC DBMS_MVIEW.REFRESH('MV_ACTIEVE_DIENST', 'C')`; anders toont de app nog de
+  oude diensten.
 - `04_transformatie.sql` maakt de tabellen eerst leeg, ook favorieten en storingen.
 - `08_rollen_en_gebruikers.sql` verwijdert de rollen en maakt ze opnieuw aan;
   voer daarna altijd `09_grants.sql` opnieuw uit.
@@ -179,6 +183,7 @@ met F5:
 | [06_controle_triggers.sql](tests/06_controle_triggers.sql) | 07_triggers | eindtijd en teller van favorieten (met ROLLBACK) |
 | [07_controle_security.sql](tests/07_controle_security.sql) | 09_grants | rechten per demogebruiker |
 | [08_controle_identity_recht.sql](tests/08_controle_identity_recht.sql) | 00_users_en_rollen | of een identity-kolom het recht CREATE SEQUENCE nodig heeft (met connectie Lokaal MIVB, met twee tijdelijke gebruikers) |
+| [10_performantie_mv.sql](tests/10_performantie_mv.sql) | 06_views | de actieve diensten als gewone view tegenover als materialized view: schatting, plan, tijd, en wat er gebeurt als je vergeet te verversen |
 | [09_performantie_teller.sql](tests/09_performantie_teller.sql) | 07_triggers | met 20.000 dummygebruikers: top 10 populairste haltes via COUNT tegenover via de teller, en de prijs van de trigger bij het inladen |
 
 ### De securitytest

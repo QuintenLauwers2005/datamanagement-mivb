@@ -183,7 +183,24 @@ END;
 /
 
 -- ---------------------------------------------------------------------
+-- 6c. De materialized view mv_actieve_dienst verversen
+--     Die bewaart welke diensten op welke dag rijden (zie 06_views.sql).
+--     Na een nieuwe import klopt dat niet meer, dus rekenen we ze hier
+--     opnieuw uit ('C' = complete: alles opnieuw).
+--     Bij de allereerste installatie bestaat ze nog niet (06 komt na 04),
+--     daarom de lus: enkel verversen als ze er is.
+--     Vergeet je dit, dan toont de app de diensten van de vorige import.
+-- ---------------------------------------------------------------------
+BEGIN
+  FOR m IN (SELECT mview_name FROM user_mviews WHERE mview_name = 'MV_ACTIEVE_DIENST') LOOP
+    DBMS_MVIEW.REFRESH(m.mview_name, method => 'C');
+  END LOOP;
+END;
+/
+
+-- ---------------------------------------------------------------------
 -- 7. Statistieken verzamelen
+--    (ook voor mv_actieve_dienst, die net ververst is)
 --    Oracle telt hoeveel rijen elke tabel heeft en hoe de waarden
 --    verdeeld zijn. Daarmee beslist hij hoe hij een query het snelst
 --    uitvoert. Zonder die info maakt hij slechte keuzes, en kloppen de

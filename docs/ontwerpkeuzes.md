@@ -2,6 +2,31 @@
 
 Bij elke keuze: wat ik gekozen heb en waarom. Aanvullen tijdens het bouwen.
 
+## Waarom relationeel?
+
+**Hoe zou het in MongoDB eruitzien?** De kernvraag is "welke vertrekken zijn er aan deze halte?". Die vraag loopt dwars door alle ritten. Er zijn drie manieren om het te modelleren:
+
+- **Doortochten inbedden in elk rit-document** (73.322 documenten met elk ±21 doortochten). Dit is handig om één rit met al zijn haltes te tonen, want dat is één document. Voor de kernvraag heb je wel een multikey-index op `doortochten.halte_id` nodig. Die index vindt de ritten die langs de halte komen, maar daarna moet je elk document openvouwen (`$unwind`) om het juiste element en zijn vertrektijd eruit te halen. Bovendien krijg je telkens het hele rit-document terug, terwijl je er maar één element van nodig hebt.
+- **Een aparte collectie doortochten met een verwijzing naar de rit** (1,5 miljoen documenten). Dit is in feite onze tabel doortocht. Een index op (halte_id, vertrek_sec) werkt goed, maar lijn, bestemming en dienstregeling zitten in andere collecties. Dan moet je ofwel een `$lookup` doen (een join, net wat je met MongoDB probeert te vermijden), ofwel die velden in elke doortocht kopiëren. Kopiëren betekent dat de lijnnaam 1,5 miljoen keer opgeslagen wordt.
+- **Een document per halte met haar vertrekken.** Dit past precies bij de vraag, maar een drukke halte zoals Montgomery heeft duizenden vertrekken per dag, over 28 dagen. Zo'n document wordt enorm (MongoDB heeft een limiet van 16 MB per document), en elke rit staat dan dubbel: bij elke halte waar hij langskomt.
+
+Daarbovenop komt de dienstregeling. Welke rit op welke dag rijdt, volgt uit een weekpatroon met uitzonderingen. In elk van de drie modellen moet die logica in de applicatie of in een aggregatiepipeline komen. Relationeel lossen een view en een materialized view (mv_actieve_dienst) dat op.
+
+**Wat verlies je in MongoDB?**
+- **Foreign keys:** niets houdt een favoriet tegen die naar een halte verwijst die niet bestaat, en ON DELETE CASCADE voor het recht op vergetelheid moet de app zelf doen.
+- **CHECK-constraints over meerdere kolommen:** met JSON Schema-validatie kan MongoDB velden controleren. Regels zoals `ck_storing_doel` (een lijn of een halte) en vooral de combinatie van `ck_storing_eind` met de trigger voor de eindtijd zijn daar moeilijker of gaan verloren.
+- **Views:** MongoDB heeft alleen-lezen views op basis van een aggregatiepipeline, maar die worden bij elke vraag opnieuw uitgerekend. Een materialized view met eigen statistieken bestaat niet; dat moet je zelf bouwen met `$merge`.
+- **Triggers:** de MongoDB-server zelf heeft geen triggers. Je kan wijzigingen opvolgen met change streams, maar dat is code buiten de databank. De teller van favorieten zou dus in de app terechtkomen, waar hij vervalst kan worden.
+- **Rechten:** MongoDB geeft rechten per database of collectie. Iets als `GRANT UPDATE (naam) ON gebruiker`, waarbij je enkel één kolom mag wijzigen, bestaat niet.
+
+**Wanneer zou NoSQL wel beter zijn?**
+- Bij **realtime data** zoals de posities van voertuigen (GTFS-Realtime): veel schrijfacties per seconde, data die snel veroudert, en geen nood aan joins of constraints.
+- Bij een **wisselende structuur**, bijvoorbeeld als je de feeds van veel vervoermaatschappijen combineert, die elk eigen extra velden gebruiken.
+- Als **één scherm precies één document** is, zoals de detailpagina van één rit, of een vooraf berekend vertrekbord per halte als cache voor de app.
+- Bij **horizontaal schalen** over veel servers, bijvoorbeeld voor alle vervoersnetten van een land.
+
+Voor dit project is de data sterk relationeel: rit en halte zijn veel-op-veel verbonden via doortocht, en de dienstregeling werkt met uitzonderingen. De belangrijkste regels (sleutels, CHECKs, de teller, rechten per kolom) wil ik in de databank zelf afdwingen en niet in de app. Daarom is een relationele databank hier de betere keuze.
+
 ## Dataset
 
 - **Bron:** GTFS-dienstregeling van de MIVB (STIB/MIVB), gedownload via de Mobility Database (feed mdb-1088, versie van 17/03/2026, dienstregeling 16/03/2026 – 12/04/2026).
@@ -144,7 +169,7 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 **Besluiten.**
 - EXPLAIN PLAN is een voorspelling vooraf. Wat er echt gebeurt, toont pas `DISPLAY_CURSOR` met `ALLSTATS LAST`; een lagere kost op papier is geen sneller plan. Meten blijft nodig.
 - Via de view duurt de kernquery 0,15 s voor 50 haltes, tegenover < 0,01 s in situatie C rechtstreeks op de tabellen. Het verschil zit niet in de index, maar in `v_actieve_dienst`, die bij elke vraag de datums (`CONNECT BY`), weekdagen en uitzonderingen opnieuw berekent.
-- De verkeerde schatting blijft bestaan; het adaptieve plan vangt ze hier op, maar dat is niet gegarandeerd bij andere queries. Mogelijke verbetering, bewust niet uitgevoerd: de actieve diensten per datum vooraf berekenen in een tabel of materialized view (±28 dagen × 75 diensten). Die heeft echte statistieken, zodat de schatting klopt, en hoeft niet bij elke vraag opnieuw berekend te worden.
+- Het adaptieve plan ving de verkeerde schatting hier op, maar dat is niet gegarandeerd bij andere queries. **Opgelost** met een materialized view: zie de sectie Materialized view mv_actieve_dienst.
 - Bijkomende controle van de view-logica: aan halte 0089 zijn er 462 doortochten, waarvan 231 overblijven na de controle op een volgende halte. Montgomery is het eindpunt van tram 39 en 44: de helft zijn aankomsten, waar je niet meer kan opstappen, en die laat de view terecht weg.
 - Voor `DISPLAY_CURSOR` moet MIVB de cursor cache (`v$sql`) kunnen lezen. Daarvoor kreeg MIVB tijdelijk `SELECT_CATALOG_ROLE` (als SYSTEM), en daarna weer ingetrokken: least privilege, ook voor de eigenaar.
 
@@ -163,10 +188,53 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 - **Eindhalte weggelaten in v_vertrekken:** de laatste halte van een rit is een aankomst, geen vertrek. Bij de eerste test toonde Montgomery trams 39 en 44 met bestemming MONTGOMERY: ritten die daar eindigen. Een doortocht telt enkel als vertrek als er voor dezelfde rit een doortocht met een hoger volgnummer bestaat (`EXISTS`); die controle gebruikt de primaire sleutel (rit_id, volgnummer), zichtbaar als INDEX RANGE SCAN op PK_DOORTOCHT in het plan. Een eerste versie gebruikte `NOT EXISTS` en hield daardoor net enkel de eindhaltes over; de controlequery toonde dat meteen.
 - **Echt vertrekmoment = dienstdag + vertrek_sec / 86400:** GTFS-tijden tellen vanaf het begin van de dienstdag. 27:58 op 18/03 wordt zo correct 19/03 om 03:58.
 - **De app filtert op vertrek_sec, niet op vertrekmoment:** vertrekmoment is een berekende kolom, en een voorwaarde daarop kan de index op (halte_id, vertrek_sec) niet gebruiken.
-- **View merging, maar niet overal:** v_vertrekken wordt door de optimizer samengevoegd met de query, waardoor de index op (halte_id, vertrek_sec) gebruikt wordt. v_actieve_dienst niet: een view met UNION en CONNECT BY kan niet uitgeschreven worden en wordt apart berekend (VIEW V_ACTIEVE_DIENST in het plan). Daardoor moet Oracle alle ±540 doortochten van de halte ophalen en sorteren (kost 570, tegenover 34 zonder dienstregeling in test C, en 2648 zonder index). Mogelijke verbetering: v_actieve_dienst als materialized view opslaan, want die verandert enkel bij een nieuwe import.
+- **View merging, maar niet overal:** v_vertrekken wordt door de optimizer samengevoegd met de query, waardoor de index op (halte_id, vertrek_sec) gebruikt wordt. v_actieve_dienst niet: een view met UNION en CONNECT BY kan niet uitgeschreven worden en wordt apart berekend (VIEW V_ACTIEVE_DIENST in het plan). Daardoor moet Oracle alle ±540 doortochten van de halte ophalen en sorteren (kost 570, tegenover 34 zonder dienstregeling in test C, en 2648 zonder index). Dat is ondertussen opgelost met de materialized view mv_actieve_dienst (zie die sectie).
 - **WITH READ ONLY:** via de views kan niemand data wijzigen. Wijzigingen gebeuren enkel rechtstreeks op de tabellen, door wie daar rechten voor heeft.
 - **v_ritten_per_lijn_per_uur is geen materialized view:** het rapport aggregeert over 1,5 miljoen doortochten en duurt een tot enkele seconden. Voor een rapport is dat aanvaardbaar. Een materialized view zou het resultaat opslaan en enkel bij een nieuwe import verversen; dat is het alternatief als het rapport vaak opgevraagd wordt.
 - **Beperking, bewust niet opgelost:** net na middernacht moet de app eigenlijk twee dienstdagen combineren (de nachtritten van gisteren met tijden > 24:00, en de eerste ritten van vandaag). De view maakt dat mogelijk, maar de logica hoort in de query van de app.
+
+## Materialized view mv_actieve_dienst (sql/06_views.sql)
+
+**Het probleem.** v_actieve_dienst was een gewone view. Bij elke vraag van de app rekende Oracle opnieuw de datums uit (`CONNECT BY`), de weekdagen en de uitzonderingen. Bovendien schatte hij het aantal diensten op een dag veel te laag: EXPLAIN PLAN verwacht **3** diensten op 18/03 (en het werkelijke plan 13, zie D5), terwijl er **75** rijden. De `DECODE` op de weekdag verbergt dat voor de optimizer. Met zo weinig diensten lijkt de weg via IDX_RIT_SERVICE goedkoop, en daardoor kiest Oracle de kernindex IDX_DOORTOCHT_HALTE_VERTREK niet.
+
+**Het ontwerp.**
+- **Materialized view:** `mv_actieve_dienst` bewaart het resultaat (2.117 rijen: ±28 dagen × ±75 diensten) in een echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij bij een vraag niets meer uit te rekenen. `v_actieve_dienst` blijft bestaan als dunne view erop, zodat de rechten van de analist en test 05 blijven werken. `v_vertrekken` en `v_ritten_per_lijn_per_uur` lezen rechtstreeks uit de materialized view.
+- **REFRESH ON DEMAND, niet ON COMMIT:** de dienstregeling verandert alleen bij een import. ON COMMIT zou na elke commit op de basistabellen verversen, wat buiten de import nooit nodig is. Daarom ververst `04_transformatie.sql` de materialized view zelf, na het inladen en vóór het verzamelen van de statistieken (stap 6c).
+- **REFRESH COMPLETE, niet FAST:** volgens `DBMS_MVIEW.EXPLAIN_MVIEW` kan alleen COMPLETE (REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F). De reden die Oracle geeft is vaag ("the reason why the capability is disabled has escaped analysis"). De query bevat UNION (fast refresh ondersteunt enkel UNION ALL), CONNECT BY en een NOT EXISTS-subquery. Dat is geen probleem: alles opnieuw uitrekenen duurde 0,24 s.
+- **Unieke index op (datum, service_id):** die bewaakt dat elke dienst maar één keer per dag voorkomt. De app zoekt altijd op één datum, en het plan gebruikt de index (INDEX UNIQUE SCAN op UK_MV_ACTIEVE_DIENST).
+- **Statistieken:** 06 verzamelt ze meteen na het aanmaken, en 04 doet het na het verversen (stap 7). Precies daardoor klopt de schatting: 76 verwacht tegenover 75 echt.
+- **Rechten:** MIVB had het systeemrecht CREATE MATERIALIZED VIEW niet. Dat geeft SYSTEM in `00_users_en_rollen.sql`, want MIVB heeft geen admin-rechten en kan zichzelf geen recht geven. De andere gebruikers hebben geen rechten op de materialized view nodig: ze lezen via de views van MIVB.
+- **Waarom geen gewone tabel die 04 vult?** Dat zou even snel zijn, maar dan staat de logica (weekpatroon en uitzonderingen) als INSERT ... SELECT in het importscript, los van de rest. Een materialized view houdt de definitie en het resultaat samen, Oracle kent de afhankelijkheid van de basistabellen, en verversen is één aanroep (`DBMS_MVIEW.REFRESH`).
+- **Aansluiting bij de feedback:** dit is ook denormalisatie voor performantie, maar dan berekend op het moment van de import en niet met een trigger per rij. Bij 1,5 miljoen doortochten zou een trigger per rij het inladen fors vertragen (vergelijk de meting in tests/09_performantie_teller.sql).
+
+### Meting (tests/10_performantie_mv.sql)
+
+De oude situatie is tijdelijk nagebootst met twee views die op `_oud` eindigen, net zoals test 04 de indexen even weghaalt.
+
+- **Hetzelfde resultaat:** beide versies geven dezelfde 2.117 paren van datum en dienst (0 verschillen in beide richtingen), en voor Montgomery op 18/03 vanaf 8:00 telkens 231 vertrekken.
+
+| | Oud (gewone view) | Nieuw (materialized view) |
+|---|---|---|
+| Geschatte diensten op 18/03 (echt: 75) | 3 | 76 |
+| Plan van de kernquery | via IDX_RIT_SERVICE en PK_DOORTOCHT, **zonder** kernindex, WINDOW SORT | INDEX RANGE SCAN op **IDX_DOORTOCHT_HALTE_VERTREK**, WINDOW NOSORT STOPKEY, UK_MV_ACTIEVE_DIENST |
+| Geschatte kost | 510 | 137 |
+| Tijd voor 50 haltes (tweede ronde, 480 rijen) | 2,63 s | 0,01 s |
+
+- **De kernindex wordt weer gebruikt,** en Oracle kan stoppen na 10 rijen (STOPKEY), zoals in situatie C van test 04.
+- **Kanttekening bij de tijd:** in de eerdere meting (D5) duurde de oude versie 0,15 s voor 50 haltes, omdat het adaptieve plan toen tijdens de uitvoering omschakelde naar de kernindex. Deze keer gaf ze 2,63 s. Waarom het adaptieve plan nu anders uitkwam, heb ik niet onderzocht (daarvoor is `DISPLAY_CURSOR` nodig). Dat bevestigt net het probleem: met de oude view hangt de snelheid af van een correctie tijdens de uitvoering. Ook vergeleken met 0,15 s is de nieuwe versie (0,01 s) ruim tien keer sneller.
+
+**De prijs.**
+- **Opslag:** 128 KB voor de tabel en 128 KB voor de index. Dat is het minimum dat Oracle per segment reserveert, dus verwaarloosbaar.
+- **Verouderde data als je vergeet te verversen.** De test schrapt tijdelijk één dienst op 18/03:
+
+| Moment | Oude view | Materialized view |
+|---|---|---|
+| Startpunt | 75 | 75 |
+| Dienst geschrapt, niet ververst | 74 | **75** (verouderd) |
+| Na `DBMS_MVIEW.REFRESH` | 74 | 74 |
+| Teruggezet en ververst | 75 | 75 |
+
+- **Oracle waarschuwt niet:** `USER_MVIEWS.STALENESS` bleef de hele tijd UNKNOWN, ook toen de materialized view aantoonbaar verouderd was. Voor zo'n complexe materialized view houdt Oracle dat niet bij. Verversen moet dus vast in het importscript zitten (04, stap 6c), en wie de dienstregeling op een andere manier aanpast, moet zelf `DBMS_MVIEW.REFRESH` uitvoeren (staat in de README).
 
 ## Triggers (sql/07_triggers.sql)
 
