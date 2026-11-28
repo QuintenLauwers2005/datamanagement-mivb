@@ -15,13 +15,16 @@ stappen die nodig zijn om de data in het model te krijgen.
 
 | Concept | Leerstof | Script | Test |
 |---|---|---|---|
-| Data dictionary (`USER_TABLES`, `USER_INDEXES`, `USER_CONSTRAINTS`, `USER_TAB_IDENTITY_COLS`, ...) | ✔ | opruimblokken bovenaan [01](sql/01_staging_tabellen.sql), [02](sql/02_model_tabellen.sql) en [05](sql/05_indexen.sql): kijken wat er al bestaat | [02_controle_model.sql](tests/02_controle_model.sql) |
 | Indexen, met meting van het effect | ✔ | [05_indexen.sql](sql/05_indexen.sql) | [04_performantie_indexen.sql](tests/04_performantie_indexen.sql) |
-| Views | ✔ | [06_views.sql](sql/06_views.sql) | [05_controle_views.sql](tests/05_controle_views.sql) |
-| Triggers (eindtijd en teller van favorieten), met meting van het effect | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql), [09_performantie_teller.sql](tests/09_performantie_teller.sql) |
-| Security: rollen, gebruikers, least privilege | ✔ | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql), [09_grants.sql](sql/09_grants.sql) | [07_controle_security.sql](tests/07_controle_security.sql) |
+| Views, alleen-lezen (`WITH READ ONLY`) | ✔ | [06_views.sql](sql/06_views.sql) | [05_controle_views.sql](tests/05_controle_views.sql) |
+| Triggers: de eindtijd als uitgebreide check samen met `ck_storing_eind` (status en eindtijd), en de teller van favorieten met meting van het effect | ✔ | [07_triggers.sql](sql/07_triggers.sql) | [06_controle_triggers.sql](tests/06_controle_triggers.sql), [09_performantie_teller.sql](tests/09_performantie_teller.sql) |
+| Security: rollen, gebruikers, least privilege, kolomrechten, rechten op views met `WITH READ ONLY` | ✔ | [08_rollen_en_gebruikers.sql](sql/08_rollen_en_gebruikers.sql), [09_grants.sql](sql/09_grants.sql) | [07_controle_security.sql](tests/07_controle_security.sql) |
 | Import via staging (SQL*Loader) | | [01_staging_tabellen.sql](sql/01_staging_tabellen.sql), [laden.ps1](load/laden.ps1) | [01_controle_staging.sql](tests/01_controle_staging.sql) |
 | Transformatie naar de juiste datatypes | | [04_transformatie.sql](sql/04_transformatie.sql) | [03_controle_transformatie.sql](tests/03_controle_transformatie.sql) |
+
+De data dictionary (`USER_TABLES`, `USER_CONSTRAINTS`, `USER_TAB_IDENTITY_COLS`, ...) komt
+enkel als hulpmiddel voor: de opruimblokken bovenaan 01, 02 en 05 kijken wat er al
+bestaat, en [02_controle_model.sql](tests/02_controle_model.sql) controleert er de structuur mee.
 
 ## Dataset
 

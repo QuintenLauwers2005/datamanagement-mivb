@@ -60,10 +60,9 @@ de app en de andere gebruikers krijgen er geen rechten op.
 | Feature | Concept uit de les |
 |---|---|
 | Snel de vertrekken aan één halte opzoeken tussen 1,5 miljoen doortochten | Indexen |
-| De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`) |
-| Een opgeloste storing krijgt automatisch een eindtijd; per halte staat meteen hoeveel gebruikers ze als favoriet bewaren | Triggers |
+| De app moet niet weten hoe dienstregelingen en uitzonderingen werken | Views (`v_vertrekken`, `v_actieve_storingen`, `v_ritten_per_lijn_per_uur`), alleen-lezen met `WITH READ ONLY` |
+| Een opgeloste storing krijgt automatisch een eindtijd (uitgebreide check samen met `ck_storing_eind`); per halte staat meteen hoeveel gebruikers ze als favoriet bewaren | Triggers |
 | Elke gebruiker ziet en doet enkel wat hij nodig heeft | Security: rollen en rechten |
-| Scripts die bestaande objecten opruimen, en tests van de structuur | Data dictionary |
 
 ## Hoe zit het met de veiligheid?
 
@@ -79,6 +78,8 @@ Elke groep krijgt een eigen rol, volgens het principe van **least privilege**:
   `v_actieve_storingen`); de onderliggende tabellen (rit, doortocht, dienstregeling,
   storing) ziet ze niet. Halte, lijn en vervoerstype leest ze rechtstreeks, en
   gebruiker en favoriete_halte beheert ze rechtstreeks.
+- De views zijn **`WITH READ ONLY`**: wie er rechten op krijgt, kan er enkel mee
+  lezen. Ook een fout uitgedeeld recht laat via een view geen wijziging toe.
 - **Kolomrechten** beperken wat er gewijzigd mag worden (bijvoorbeeld enkel de naam van een gebruiker).
 - De **teller van favorieten** wordt enkel door een trigger bijgewerkt en kan niet
   vervalst worden door de app: die heeft geen UPDATE-recht op halte. De eigenaar
