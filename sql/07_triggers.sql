@@ -32,6 +32,10 @@
 --    * ACTIEF -> OPGELOST: eindtijd = nu
 --    * OPGELOST -> ACTIEF (heropend): eindtijd weer leeg
 --
+--    Dit is een bedrijfsregel over twee kolommen (status en eind_tijd):
+--    een uitgebreide check, samen afgedwongen door de regel en de trigger.
+--    De regel weigert foute data, de trigger zorgt dat het goed komt.
+--
 --    Waarom BEFORE? Alleen dan kan je :NEW nog aanpassen, vóór de regel
 --    gecontroleerd wordt.
 -- ---------------------------------------------------------------------
