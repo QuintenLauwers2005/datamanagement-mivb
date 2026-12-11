@@ -40,8 +40,9 @@ FROM   user_mviews;
 --    (T = ja, F = nee) en waarom niet.
 --    Resultaat: REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F.
 --    De reden die Oracle geeft is vaag ("has escaped analysis"); de
---    query bevat UNION (fast refresh kent enkel UNION ALL), CONNECT BY
---    en een NOT EXISTS-subquery.
+--    documentatie is duidelijker: fast refresh kan niet met CONNECT BY
+--    en niet met NOT EXISTS (Data Warehousing Guide, General Restrictions
+--    on Fast Refresh). Onze query bevat beide, en ook UNION.
 -- ---------------------------------------------------------------------
 DECLARE
   v_msg SYS.ExplainMVArrayType;

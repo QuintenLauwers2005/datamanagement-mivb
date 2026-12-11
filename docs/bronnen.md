@@ -29,7 +29,7 @@ Bronvermelding volgens die voorwaarden: *Source: STIB-MIVB – Open Data – 16 
 
 ## Software
 
-Docker, Inc. (n.d.). *Docker Desktop* (versie 4.96.1) [Software]. https://www.docker.com/
+Docker, Inc. (n.d.). *Docker Desktop* (versie 4.96.1) [Software]. Geraadpleegd op 10 december 2026, van https://www.docker.com/
 
 Oracle. (2021). *Oracle Database Express Edition* (versie 21c, 21.3.0) [Software]. Geraadpleegd op 2 november 2026, van https://www.oracle.com/database/technologies/appdev/xe.html
 
@@ -37,11 +37,11 @@ Venzl, G. (2024). *gvenzl/oracle-xe* (digest sha256:c2682a4216b0fe65537912c4a049
 
 Oracle. (n.d.). *Oracle Instant Client: Basic, SQL\*Plus en Tools* (versie 23.26.3.0.0) [Software]. Geraadpleegd op 2 november 2026, van https://www.oracle.com/database/technologies/instant-client.html
 
-Microsoft. (n.d.). *Visual Studio Code* (versie 1.119.0) [Software]. https://code.visualstudio.com/
+Microsoft. (n.d.). *Visual Studio Code* (versie 1.119.0) [Software]. Geraadpleegd op 10 december 2026, van https://code.visualstudio.com/
 
 Oracle. (2026). *Oracle SQL Developer for VS Code* (versie 26.3.0) [VS Code-extensie]. Geraadpleegd op 2 november 2026, van https://marketplace.visualstudio.com/items?itemName=Oracle.sql-developer
 
-JGraph Ltd. (n.d.). *draw.io* [Software]. https://www.drawio.com/
+JGraph Ltd. (n.d.). *draw.io* [Software]. Geraadpleegd op 10 december 2026, van https://www.drawio.com/
 
 ## Documentatie
 
@@ -51,7 +51,23 @@ Oracle. (n.d.). *CREATE TABLE*. In *Oracle Database SQL Language Reference, 21c*
 
 Oracle. (n.d.). *CREATE INDEX*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-INDEX.html
 
+Oracle. (n.d.). *ALTER INDEX*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ALTER-INDEX.html
+
+Oracle. (n.d.). *CREATE VIEW*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-VIEW.html
+
+Oracle. (n.d.). *CREATE MATERIALIZED VIEW*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-MATERIALIZED-VIEW.html
+
+Oracle. (n.d.). *Basic materialized views* (sectie General Restrictions on Fast Refresh). In *Oracle Database Data Warehousing Guide, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/dwhsg/basic-materialized-views.html
+
+Oracle. (n.d.). *DBMS_MVIEW*. In *Oracle Database PL/SQL Packages and Types Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/arpls/DBMS_MVIEW.html
+
+Oracle. (n.d.). *CREATE USER*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-USER.html
+
+Oracle. (n.d.). *CREATE ROLE*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/CREATE-ROLE.html
+
 Oracle. (n.d.). *GRANT*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/GRANT.html
+
+Oracle. (n.d.). *REVOKE*. In *Oracle Database SQL Language Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/REVOKE.html
 
 Oracle. (n.d.). *CREATE TRIGGER statement*. In *Oracle Database PL/SQL Language Reference, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/lnpls/CREATE-TRIGGER-statement.html
 
@@ -61,6 +77,12 @@ Oracle. (n.d.). *DBMS_XPLAN*. In *Oracle Database PL/SQL Packages and Types Refe
 
 Oracle. (n.d.). *SQL\*Loader*. In *Oracle Database Utilities, 21c*. Geraadpleegd op 2 november 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/sutil/oracle-sql-loader.html
 
+Oracle. (n.d.). *ALL_TAB_IDENTITY_COLS*. In *Oracle Database Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/refrn/ALL_TAB_IDENTITY_COLS.html
+
+Oracle. (n.d.). *ALL_MVIEWS*. In *Oracle Database Reference, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/refrn/ALL_MVIEWS.html
+
+Oracle. (n.d.). *Data concurrency and consistency*. In *Oracle Database Concepts, 21c*. Geraadpleegd op 10 december 2026, van https://docs.oracle.com/en/database/oracle/oracle-database/21/cncpt/data-concurrency-and-consistency.html
+
 ## Lesmateriaal
 
 Hambrouck, W. (2026). *DDL en Data Dictionary* [Slides]. Erasmushogeschool Brussel.
@@ -69,11 +91,15 @@ Hambrouck, W. (2026). *Database security* [Slides]. Erasmushogeschool Brussel.
 
 Hambrouck, W. (2026). *Views* [Slides]. Erasmushogeschool Brussel.
 
-Hambrouck, W. (2026). *Sequences* [Slides]. Erasmushogeschool Brussel.
+Hambrouck, W. (2026). *Sequences* [Slides]. Erasmushogeschool Brussel. Gebruikt om te begrijpen wat een identity-kolom intern doet (een systeemsequence).
 
 Hambrouck, W. (2026). *Indexes* [Slides]. Erasmushogeschool Brussel.
 
 Hambrouck, W. (2026). *PL/SQL* [Cursusmateriaal]. Erasmushogeschool Brussel.
+
+Hambrouck, W. [Wim EhB]. (2026). *Embedding vs. referencing: praktische voorbeelden* [Video]. YouTube. https://www.youtube.com/watch?v=8Zy2Hg7ivGI. Gebruikt voor de sectie Waarom relationeel in ontwerpkeuzes.md.
+
+Hambrouck, W. (2026). *Werkstuk: opgave en beoordelingsrubriek* [Opdracht]. Canvas, Erasmushogeschool Brussel.
 
 Hambrouck, W. (2024–2025). *Werkverdeling-databank: opgave, ERD en datamodel* [Cursusmateriaal, vak Data Essentials, eerste jaar]. Erasmushogeschool Brussel. Gebruikt als voorbeeld voor de Barker-notatie van het conceptuele ERD.
 
