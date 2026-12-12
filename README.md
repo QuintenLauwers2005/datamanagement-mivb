@@ -39,7 +39,8 @@ feed, en daarmee kloppen de aantallen in de tests niet meer (1.559.649 doortocht
 valt niet in elke versie van de feed.
 
 De GTFS-bestanden staan niet in de repository (`data/raw/` staat in `.gitignore`).
-Pak de zip uit in `data/raw/`. Gebruikt worden: `routes.txt`, `stops.txt`,
+Pak de zip uit in `data/raw/`. In de ingediende zip van het werkstuk staan ze al in
+`data/raw/`; dan is deze stap niet nodig. Gebruikt worden: `routes.txt`, `stops.txt`,
 `calendar.txt`, `calendar_dates.txt`, `trips.txt`, `stop_times.txt` en `translations.txt`.
 
 Licentie: CC BY 4.0. *Source: STIB-MIVB – Open Data – 16 maart 2026. Contains data
