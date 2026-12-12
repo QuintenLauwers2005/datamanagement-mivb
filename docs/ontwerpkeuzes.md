@@ -4,28 +4,45 @@ Bij elke keuze: wat ik gekozen heb en waarom. Aanvullen tijdens het bouwen.
 
 ## Waarom relationeel?
 
-**Hoe zou het in MongoDB eruitzien?** De kernvraag is "welke vertrekken zijn er aan deze halte?". Die vraag loopt dwars door alle ritten. Er zijn drie manieren om het te modelleren:
+### De data en de eisen
 
-- **Doortochten inbedden in elk rit-document** (73.322 documenten met elk ±21 doortochten). Dit is handig om één rit met al zijn haltes te tonen, want dat is één document. Voor de kernvraag heb je wel een multikey-index op `doortochten.halte_id` nodig. Die index vindt de ritten die langs de halte komen, maar daarna moet je elk document openvouwen (`$unwind`) om het juiste element en zijn vertrektijd eruit te halen. Bovendien krijg je telkens het hele rit-document terug, terwijl je er maar één element van nodig hebt.
-- **Een aparte collectie doortochten met een verwijzing naar de rit** (1,5 miljoen documenten). Dit is in feite onze tabel doortocht. Een index op (halte_id, vertrek_sec) werkt goed, maar lijn, bestemming en dienstregeling zitten in andere collecties. Dan moet je ofwel een `$lookup` doen (een join, net wat je met MongoDB probeert te vermijden), ofwel die velden in elke doortocht kopiëren. Kopiëren betekent dat de lijnnaam 1,5 miljoen keer opgeslagen wordt.
-- **Een document per halte met haar vertrekken.** Dit past precies bij de vraag, maar een drukke halte zoals Montgomery heeft duizenden vertrekken per dag, over 28 dagen. Zo'n document wordt enorm (MongoDB heeft een limiet van 16 MB per document), en elke rit staat dan dubbel: bij elke halte waar hij langskomt.
+- **De data is sterk verbonden.** Een rit komt langs veel haltes, en een halte krijgt veel ritten: rit en halte zijn veel-op-veel verbonden via doortocht (1,5 miljoen rijen). Daarnaast verwijzen ritten naar lijnen en dienstregelingen, en favorieten en storingen naar haltes en lijnen.
+- **De kernvraag loopt dwars door de data.** "Welke vertrekken zijn er aan deze halte, op deze dag, vanaf dit uur?" combineert doortocht, rit, lijn en dienstregeling. Joins en een index op (halte_id, vertrek_sec) zijn daar precies voor gemaakt.
+- **De dienstregeling is logica, geen lijst.** Welke rit op welke dag rijdt, volgt uit een weekpatroon met uitzonderingen. Relationeel rekent een (materialized) view dat één keer uit (`mv_actieve_dienst`).
+- **De regels moeten in de databank zitten, niet in de app:** sleutels, CHECKs over meerdere kolommen, de teller van favorieten en rechten per kolom.
 
-Daarbovenop komt de dienstregeling. Welke rit op welke dag rijdt, volgt uit een weekpatroon met uitzonderingen. In elk van de drie modellen moet die logica in de applicatie of in een aggregatiepipeline komen. Relationeel lossen een view en een materialized view (mv_actieve_dienst) dat op.
+### Vergelijking met een documentmodel (MongoDB)
 
-**Wat verlies je in MongoDB?**
-- **Foreign keys:** niets houdt een favoriet tegen die naar een halte verwijst die niet bestaat, en ON DELETE CASCADE voor het recht op vergetelheid moet de app zelf doen.
-- **CHECK-constraints over meerdere kolommen:** met JSON Schema-validatie kan MongoDB velden controleren. Regels zoals `ck_storing_doel` (een lijn of een halte) en vooral de combinatie van `ck_storing_eind` met de trigger voor de eindtijd zijn daar moeilijker of gaan verloren.
-- **Views:** MongoDB heeft alleen-lezen views op basis van een aggregatiepipeline, maar die worden bij elke vraag opnieuw uitgerekend. Een materialized view met eigen statistieken bestaat niet; dat moet je zelf bouwen met `$merge`.
-- **Triggers:** de MongoDB-server zelf heeft geen triggers. Je kan wijzigingen opvolgen met change streams, maar dat is code buiten de databank. De teller van favorieten zou dus in de app terechtkomen, waar hij vervalst kan worden.
-- **Rechten:** MongoDB geeft rechten per database of collectie. Iets als `GRANT UPDATE (naam) ON gebruiker`, waarbij je enkel één kolom mag wijzigen, bestaat niet.
+Er zijn drie manieren om de doortochten als documenten te bewaren (embedding of referencing):
 
-**Wanneer zou NoSQL wel beter zijn?**
-- Bij **realtime data** zoals de posities van voertuigen (GTFS-Realtime): veel schrijfacties per seconde, data die snel veroudert, en geen nood aan joins of constraints.
-- Bij een **wisselende structuur**, bijvoorbeeld als je de feeds van veel vervoermaatschappijen combineert, die elk eigen extra velden gebruiken.
-- Als **één scherm precies één document** is, zoals de detailpagina van één rit, of een vooraf berekend vertrekbord per halte als cache voor de app.
-- Bij **horizontaal schalen** over veel servers, bijvoorbeeld voor alle vervoersnetten van een land.
+| Model | Voordeel | Probleem voor de kernvraag |
+|---|---|---|
+| **Inbedden:** doortochten in elk rit-document (73.322 documenten, elk ±21 doortochten) | één rit met al zijn haltes is één document | multikey-index op `doortochten.halte_id` vindt de ritten, maar elk document moet openvouwen (`$unwind`), en je krijgt telkens de hele rit terug |
+| **Verwijzen:** aparte collectie doortochten met een verwijzing naar de rit (1,5 miljoen documenten) | index op (halte_id, vertrek_sec) werkt goed; dit is in feite onze tabel doortocht | lijn, bestemming en dienstregeling zitten elders: ofwel `$lookup` (een join), ofwel die velden 1,5 miljoen keer kopiëren |
+| **Per halte:** één document per halte met haar vertrekken | past precies bij de vraag | een drukke halte (Montgomery) heeft duizenden vertrekken per dag over 28 dagen: risico op de limiet van 16 MB per document, en elke rit staat dubbel bij elke halte |
 
-Voor dit project is de data sterk relationeel: rit en halte zijn veel-op-veel verbonden via doortocht, en de dienstregeling werkt met uitzonderingen. De belangrijkste regels (sleutels, CHECKs, de teller, rechten per kolom) wil ik in de databank zelf afdwingen en niet in de app. Daarom is een relationele databank hier de betere keuze.
+In alle drie de modellen moet de logica van de dienstregeling in de app of in een aggregatiepipeline.
+
+### Wat de relationele databank hier zelf afdwingt
+
+| In dit project | In MongoDB |
+|---|---|
+| **Foreign keys** en ON DELETE CASCADE (recht op vergetelheid) | geen foreign keys; de app moet verwijzingen en het opruimen zelf bewaken |
+| **CHECKs over meerdere kolommen** (`ck_storing_doel`, `ck_storing_eind` samen met de trigger voor de eindtijd) | JSON Schema-validatie controleert velden, maar regels over meerdere velden zijn moeilijker |
+| **Materialized view** met eigen statistieken | views worden bij elke vraag opnieuw uitgerekend; iets gelijkaardigs moet je zelf bouwen met `$merge` |
+| **Triggers** in de databank (de teller van favorieten) | geen triggers in de server; change streams zijn code buiten de databank, dus de teller komt in de app, waar hij vervalst kan worden |
+| **Rechten per kolom** (`GRANT UPDATE (naam) ON gebruiker`) | rechten per database of collectie, niet per veld |
+
+### Wanneer NoSQL wel beter zou zijn
+
+- **Realtime data**, zoals de posities van voertuigen (GTFS-Realtime): veel schrijfacties per seconde, data die snel veroudert, geen joins of constraints nodig.
+- **Een wisselende structuur**, bijvoorbeeld de feeds van veel vervoermaatschappijen met elk eigen extra velden.
+- **Eén scherm is precies één document**, zoals de detailpagina van één rit, of een vooraf berekend vertrekbord per halte als cache voor de app.
+- **Horizontaal schalen** over veel servers, bijvoorbeeld voor alle vervoersnetten van een land.
+
+### Besluit
+
+Deze data is sterk relationeel, de kernvraag heeft joins nodig, en de belangrijkste regels wil ik in de databank zelf afdwingen. Daarom is een relationele databank hier de betere keuze. Een documentdatabank zou pas zinvol zijn naast deze databank, voor realtime data of als cache.
 
 ## Dataset
 
