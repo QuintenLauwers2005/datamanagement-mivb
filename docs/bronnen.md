@@ -97,7 +97,7 @@ Hambrouck, W. (2026). *Indexes* [Slides]. Erasmushogeschool Brussel.
 
 Hambrouck, W. (2026). *PL/SQL* [Cursusmateriaal]. Erasmushogeschool Brussel.
 
-Hambrouck, W. [Wim EhB]. (2026). *Embedding vs. referencing: praktische voorbeelden* [Video]. YouTube. https://www.youtube.com/watch?v=8Zy2Hg7ivGI. Gebruikt voor de sectie Waarom relationeel in ontwerpkeuzes.md.
+Hambrouck, W. [Wim EhB]. (2026, 22 november). *Embedding vs. referencing: praktische voorbeelden* [Video]. YouTube. https://www.youtube.com/watch?v=8Zy2Hg7ivGI. Gebruikt voor de sectie Waarom relationeel in ontwerpkeuzes.md.
 
 Hambrouck, W. (2026). *Werkstuk: opgave en beoordelingsrubriek* [Opdracht]. Canvas, Erasmushogeschool Brussel.
 

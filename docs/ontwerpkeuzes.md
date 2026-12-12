@@ -197,12 +197,12 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 
 ## Materialized view mv_actieve_dienst (sql/06_views.sql)
 
-**Het probleem.** v_actieve_dienst was een gewone view. Bij elke vraag van de app rekende Oracle opnieuw de datums uit (`CONNECT BY`), de weekdagen en de uitzonderingen. Bovendien schatte hij het aantal diensten op een dag veel te laag: EXPLAIN PLAN verwacht **3** diensten op 18/03 (en het werkelijke plan 13, zie D5), terwijl er **75** rijden. De `DECODE` op de weekdag verbergt dat voor de optimizer. Met zo weinig diensten lijkt de weg via IDX_RIT_SERVICE goedkoop, en daardoor kiest Oracle de kernindex IDX_DOORTOCHT_HALTE_VERTREK niet.
+**Het probleem.** v_actieve_dienst was een gewone view. Bij elke vraag van de app rekende Oracle opnieuw de datums uit (`CONNECT BY`), de weekdagen en de uitzonderingen. Bovendien schatte hij het aantal diensten op een dag veel te laag: EXPLAIN PLAN verwacht **3 tot 13** diensten op 18/03 (afhankelijk van de statistieken, zie de meting en D5), terwijl er **75** rijden. De `DECODE` op de weekdag verbergt dat voor de optimizer. Met zo weinig diensten lijkt de weg via IDX_RIT_SERVICE goedkoop. Daardoor liet Oracle de kernindex IDX_DOORTOCHT_HALTE_VERTREK soms links liggen, en ook als hij ze wel gebruikte, haalde hij alle ±540 doortochten op en sorteerde ze (geen STOPKEY).
 
 **Het ontwerp.**
 - **Materialized view:** `mv_actieve_dienst` bewaart het resultaat (2.117 rijen: ±28 dagen × ±75 diensten) in een echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij bij een vraag niets meer uit te rekenen. `v_actieve_dienst` blijft bestaan als dunne view erop, zodat de rechten van de analist en test 05 blijven werken. `v_vertrekken` en `v_ritten_per_lijn_per_uur` lezen rechtstreeks uit de materialized view.
 - **REFRESH ON DEMAND, niet ON COMMIT:** de dienstregeling verandert alleen bij een import. ON COMMIT zou na elke commit op de basistabellen verversen, wat buiten de import nooit nodig is. Daarom ververst `04_transformatie.sql` de materialized view zelf, na het inladen en vóór het verzamelen van de statistieken (stap 6c).
-- **REFRESH COMPLETE, niet FAST:** volgens `DBMS_MVIEW.EXPLAIN_MVIEW` kan alleen COMPLETE (REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F). De reden die Oracle geeft is vaag ("the reason why the capability is disabled has escaped analysis"). De documentatie (Data Warehousing Guide, General Restrictions on Fast Refresh) is wel duidelijk: een materialized view met fast refresh "cannot contain a [START WITH ...] CONNECT BY clause" en "cannot contain nested queries that have ANY, ALL, or NOT EXISTS". Onze query bevat beide. Daarnaast gebruikt ze UNION; de documentatie beschrijft fast refresh enkel voor UNION ALL. Dat is geen probleem: alles opnieuw uitrekenen duurde 0,24 s.
+- **REFRESH COMPLETE, niet FAST:** volgens `DBMS_MVIEW.EXPLAIN_MVIEW` kan alleen COMPLETE (REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F). De reden die Oracle geeft is vaag ("the reason why the capability is disabled has escaped analysis"). De documentatie (Data Warehousing Guide, General Restrictions on Fast Refresh) is wel duidelijk: een materialized view met fast refresh "cannot contain a [START WITH ...] CONNECT BY clause" en "cannot contain nested queries that have ANY, ALL, or NOT EXISTS". Onze query bevat beide. Daarnaast gebruikt ze UNION; de documentatie beschrijft fast refresh enkel voor UNION ALL. Dat is geen probleem: alles opnieuw uitrekenen duurde 0,14 à 0,24 s.
 - **Unieke index op (datum, service_id):** die bewaakt dat elke dienst maar één keer per dag voorkomt. De app zoekt altijd op één datum, en het plan gebruikt de index (INDEX UNIQUE SCAN op UK_MV_ACTIEVE_DIENST).
 - **Statistieken:** 06 verzamelt ze meteen na het aanmaken, en 04 doet het na het verversen (stap 7). Precies daardoor klopt de schatting: 76 verwacht tegenover 75 echt.
 - **Rechten:** MIVB had het systeemrecht CREATE MATERIALIZED VIEW niet. Dat geeft SYSTEM in `00_users_en_rollen.sql`, want MIVB heeft geen admin-rechten en kan zichzelf geen recht geven. De andere gebruikers hebben geen rechten op de materialized view nodig: ze lezen via de views van MIVB.
@@ -215,15 +215,17 @@ De oude situatie is tijdelijk nagebootst met twee views die op `_oud` eindigen, 
 
 - **Hetzelfde resultaat:** beide versies geven dezelfde 2.117 paren van datum en dienst (0 verschillen in beide richtingen), en voor Montgomery op 18/03 vanaf 8:00 telkens 231 vertrekken.
 
-| | Oud (gewone view) | Nieuw (materialized view) |
-|---|---|---|
-| Geschatte diensten op 18/03 (echt: 75) | 3 | 76 |
-| Plan van de kernquery | via IDX_RIT_SERVICE en PK_DOORTOCHT, **zonder** kernindex, WINDOW SORT | INDEX RANGE SCAN op **IDX_DOORTOCHT_HALTE_VERTREK**, WINDOW NOSORT STOPKEY, UK_MV_ACTIEVE_DIENST |
-| Geschatte kost | 510 | 137 |
-| Tijd voor 50 haltes (tweede ronde, 480 rijen) | 2,63 s | 0,01 s |
+De test is twee keer uitgevoerd: een eerste keer op de bestaande databank, en een tweede keer na een volledige herinstallatie van nul (12 december 2026).
 
-- **De kernindex wordt weer gebruikt,** en Oracle kan stoppen na 10 rijen (STOPKEY), zoals in situatie C van test 04.
-- **Kanttekening bij de tijd:** in de eerdere meting (D5) duurde de oude versie 0,15 s voor 50 haltes, omdat het adaptieve plan toen tijdens de uitvoering omschakelde naar de kernindex. Deze keer gaf ze 2,63 s. Waarom het adaptieve plan nu anders uitkwam, heb ik niet onderzocht (daarvoor is `DISPLAY_CURSOR` nodig). Dat bevestigt net het probleem: met de oude view hangt de snelheid af van een correctie tijdens de uitvoering. Ook vergeleken met 0,15 s is de nieuwe versie (0,01 s) ruim tien keer sneller.
+| | Oud, eerste meting | Oud, na herinstallatie | Nieuw (materialized view, beide metingen) |
+|---|---|---|---|
+| Geschatte diensten op 18/03 (echt: 75) | 3 | 13 | 76 |
+| Plan van de kernquery | via IDX_RIT_SERVICE en PK_DOORTOCHT, **zonder** kernindex, WINDOW SORT | INDEX RANGE SCAN op de kernindex, maar alle ±540 doortochten ophalen en sorteren (WINDOW SORT, **geen** STOPKEY) | INDEX RANGE SCAN op **IDX_DOORTOCHT_HALTE_VERTREK**, WINDOW NOSORT STOPKEY, UK_MV_ACTIEVE_DIENST |
+| Geschatte kost | 510 | 580 | 137 |
+| Tijd voor 50 haltes (tweede ronde, 480 rijen) | 2,63 s | 0,18 s | 0,01 s |
+
+- **De kernindex wordt altijd gebruikt,** en Oracle kan stoppen na 10 rijen (STOPKEY), zoals in situatie C van test 04.
+- **Instabiel tegenover stabiel:** de oude view gaf drie verschillende tijden: 0,15 s (D5), 2,63 s (eerste meting) en 0,18 s (na herinstallatie). Haar plan hangt af van de statistieken van dat moment en van het adaptieve plan, dat tijdens de uitvoering kan omschakelen. Waarom het telkens anders uitkwam, heb ik niet onderzocht (daarvoor is `DISPLAY_CURSOR` nodig). Wel bleef de schatting altijd fout (3 of 13 in plaats van 75). De materialized view gaf beide keren exact hetzelfde: schatting 76, STOPKEY, kost 137, 0,01 s. De grootste winst is dus een voorspelbaar plan. Ook tegenover de snelste oude meting (0,15 s) is de nieuwe versie ruim tien keer sneller.
 
 **De prijs.**
 - **Opslag:** 128 KB voor de tabel en 128 KB voor de index. Dat is het minimum dat Oracle per segment reserveert, dus verwaarloosbaar.
@@ -265,22 +267,24 @@ Of de teller iets oplevert, moest in de praktijk getest worden (W. Hambrouck, pe
 
 | Manier | Toegangspad (EXPLAIN PLAN) | Geschatte kost | Tijd voor 50 keer de top 10 |
 |---|---|---|---|
-| A. Tellen (`COUNT(*) ... GROUP BY` op favoriete_halte) | TABLE ACCESS FULL op favoriete_halte (470K rijen), HASH JOIN met halte, HASH GROUP BY, WINDOW SORT | 7021 | 1,00 s en 1,03 s |
-| B. Teller lezen (`halte.aantal_favorieten`) | TABLE ACCESS FULL op halte (2.752 rijen), WINDOW SORT | 8 | 0,00 s en 0,01 s |
+| A. Tellen (`COUNT(*) ... GROUP BY` op favoriete_halte) | alle 470K favorieten lezen (TABLE ACCESS FULL op favoriete_halte; na de herinstallatie INDEX FAST FULL SCAN op idx_fav_halte), HASH JOIN met halte, HASH GROUP BY, WINDOW SORT | 7021 / 7017 | 1,00 s, 1,03 s en 1,63 s |
+| B. Teller lezen (`halte.aantal_favorieten`) | TABLE ACCESS FULL op halte (2.752 rijen), WINDOW SORT | 8 | 0,00 s tot 0,01 s |
 
 - Beide manieren gaven telkens exact dezelfde top 10, en na het inladen klopte de teller bij alle 2.752 haltes (`haltes_fout = 0`).
 - B is ongeveer 100 keer sneller in tijd en ongeveer 900 keer goedkoper in geschatte kost. Belangrijker is de schaalbaarheid: A hangt af van het aantal favorieten en wordt trager naarmate de app meer gebruikers krijgt, B hangt enkel af van het aantal haltes.
+- Na de herinstallatie las Oracle bij A de index op halte_id (INDEX FAST FULL SCAN) in plaats van de tabel: kleiner, maar nog steeds alle 470.000 favorieten. De conclusie blijft dezelfde.
 - Voor de favorieten van één halte is het verschil kleiner, omdat idx_fav_halte die al snel vindt (niet gemeten). De winst zit vooral in de rangschikking over alle haltes.
 
-**De prijs: favorieten inladen.** Dezelfde ±470.000 favorieten in één INSERT ... SELECT, eerst met de trigger uit, daarna met de trigger aan. Drie runs:
+**De prijs: favorieten inladen.** Dezelfde ±470.000 favorieten in één INSERT ... SELECT, eerst met de trigger uit, daarna met de trigger aan. Vier runs (de vierde na de herinstallatie):
 
 | Run | Zonder trigger | Met trigger |
 |---|---|---|
 | 1 | 15,68 s | 44,33 s |
 | 2 | 25,09 s | 40,55 s |
 | 3 | 21,76 s | 41,12 s |
+| 4 | 27,75 s | 36,84 s |
 
-- Met de trigger duurt massaal inladen ongeveer 1,5 à 3 keer langer: per favoriet doet Oracle ook nog een UPDATE op halte. De tijden zonder trigger schommelen tussen de runs, de tijden met trigger zijn stabieler (±40–44 s).
+- Met de trigger duurt massaal inladen ongeveer 1,3 à 3 keer langer: per favoriet doet Oracle ook nog een UPDATE op halte. De tijden zonder trigger schommelen tussen de runs, de tijden met trigger zijn stabieler (±37–44 s).
 - In de app komt een favoriet één voor één binnen; daar is die extra UPDATE via de primaire sleutel niet merkbaar. Dit bevestigt waarom de teller op favoriete_halte staat en niet op doortocht: bij de import van 1,5 miljoen doortochten zou die vertraging wel voelbaar zijn.
 - Daarom zet de test de trigger zelf uit bij het opruimen van de dummydata, en zet daarna de teller in één keer gelijk. Bij een grote eenmalige import is dat de betere aanpak.
 

@@ -124,7 +124,8 @@ FROM   dual;
 -- ---------------------------------------------------------------------
 -- 3. De schatting: hoeveel diensten rijden er op 18/03?
 --    Eerst het echte aantal (75), dan wat Oracle denkt (kolom Rows in
---    het plan). Resultaat: oude view 3, materialized view 76.
+--    het plan). Resultaat: oude view 3 of 13 (hangt af van de
+--    statistieken), materialized view 76.
 -- ---------------------------------------------------------------------
 SELECT COUNT(*) AS echt_aantal_diensten
 FROM   mv_actieve_dienst
@@ -140,7 +141,9 @@ SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS 
 
 -- ---------------------------------------------------------------------
 -- 4. Het plan van de kernquery (Montgomery, 18/03, vanaf 8:00)
---    A. oud: vroeger zag je hier IDX_RIT_SERVICE en geen kernindex
+--    A. oud: wisselt. Eerste meting: IDX_RIT_SERVICE en geen kernindex.
+--       Na een herinstallatie: wel de kernindex, maar sorteren (geen
+--       STOPKEY), kost 580.
 --    B. nieuw: verwacht INDEX RANGE SCAN op IDX_DOORTOCHT_HALTE_VERTREK,
 --       en MV_ACTIEVE_DIENST via zijn index of een kleine full scan.
 --    Let op: EXPLAIN PLAN is een voorspelling. Bij A schakelde Oracle

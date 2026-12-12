@@ -71,11 +71,51 @@ uit in dezelfde map:
 
 Zet die map in de `PATH`. Controle: `sqlldr` en `sqlplus -v` werken in een nieuwe PowerShell.
 
-**VS Code** met de extensie Oracle SQL Developer en twee connecties naar
-`localhost:1521/XEPDB1`:
+**VS Code** met de extensie **Oracle SQL Developer for VS Code** (zoek in Extensions
+op "Oracle SQL Developer"). Je hebt twee connecties naar `localhost:1521/XEPDB1` nodig:
 
 - **Lokaal MIVB**: als `SYSTEM`
-- **MIVB project**: als `MIVB` (die gebruiker bestaat na het eerste script)
+- **MIVB project**: als `MIVB` (die gebruiker bestaat pas na het eerste script)
+
+**De repository** zelf:
+
+```powershell
+git clone https://github.com/QuintenLauwers2005/datamanagement-mivb.git
+cd datamanagement-mivb
+```
+
+Open die map daarna in VS Code (File → Open Folder). De terminal in VS Code
+(Terminal → New Terminal) start dan in de projectmap, en dat is nodig voor
+`laden.ps1` en de securitytest.
+
+### De connecties aanmaken
+
+1. Klik links in VS Code op het icoon van SQL Developer (de database-cilinder).
+2. Klik bij **Connections** op **+** (Create Connection).
+3. Vul in:
+
+   | Veld | Lokaal MIVB | MIVB project |
+   |---|---|---|
+   | Connection Name | `Lokaal MIVB` | `MIVB project` |
+   | Username | `SYSTEM` | `MIVB` |
+   | Password | het `ORACLE_PASSWORD` uit `docker run` | het wachtwoord dat je in 00 kiest |
+   | Role | Default | Default |
+   | Connection Type | Basic | Basic |
+   | Hostname | `localhost` | `localhost` |
+   | Port | `1521` | `1521` |
+   | Type | Service Name | Service Name |
+   | Service Name | `XEPDB1` | `XEPDB1` |
+
+4. Klik op **Test**: je moet *Test passed* zien. Daarna **Save**.
+5. Maak **MIVB project** pas aan na `00_users_en_rollen.sql`; daarvoor bestaat de
+   gebruiker nog niet (ORA-01017).
+
+Gebruik `XEPDB1` (de pluggable database) en niet `XE`: in `XE` (de container) bestaat
+de gebruiker MIVB niet.
+
+Een script uitvoeren: open het `.sql`-bestand, kies bovenaan de editor de juiste
+connectie en druk op **F5** (Run Script). F5 voert het hele bestand uit; Ctrl+Enter
+voert enkel de opdracht onder de cursor uit.
 
 ## Mapstructuur
 
@@ -90,7 +130,12 @@ tests/      controlescripts per bouwstap
 ## Installatie
 
 SQL-scripts open je in een worksheet en voer je uit als script (**F5**) met de
-vermelde connectie. Voer ze uit in deze volgorde:
+vermelde connectie. Voer ze uit in deze volgorde. Na elke stap kan je meteen de
+bijhorende test draaien (kolom *Na* in de tabel bij [Tests](#tests)).
+
+Vervang in 00 `<wachtwoord>` door je eigen wachtwoord, voer het uit, en sla het
+bestand daarna **niet** op (of zet het terug), zodat het wachtwoord niet in git
+belandt.
 
 | Script | Connectie | Wat | Waarom op deze plaats |
 |---|---|---|---|
@@ -171,7 +216,8 @@ Daarna begin je opnieuw bij `00_users_en_rollen.sql`.
 ## Tests
 
 Bij elke bouwstap hoort een controlescript in [tests/](tests/), uit te voeren als MIVB
-met F5:
+met F5. Twee uitzonderingen: test 08 draait met **Lokaal MIVB** (SYSTEM), en test 07
+draait in **SQL\*Plus** in de terminal (zie [De securitytest](#de-securitytest)).
 
 | Script | Na | Controleert |
 |---|---|---|
@@ -220,5 +266,5 @@ zodat de tests zonder extra stappen werken. In een echte omgeving hoort dat niet
 - [docs/ontwerpkeuzes.md](docs/ontwerpkeuzes.md): elke keuze met de reden erachter
 - [docs/datamodel.md](docs/datamodel.md): het fysieke datamodel (Mermaid, rendert op GitHub)
 - [docs/erd_conceptueel.drawio](docs/erd_conceptueel.drawio): het conceptuele ERD in Barker-notatie (openen met draw.io)
-- docs/erd_conceptueel.png: export van het conceptuele ERD *(nog toe te voegen)*
+- [docs/erd_conceptueel.png](docs/erd_conceptueel.png): export van het conceptuele ERD
 - [docs/bronnen.md](docs/bronnen.md): gebruikte bronnen

@@ -51,8 +51,9 @@ END;
 --    Waarom een MATERIALIZED view?
 --    Vroeger was dit een gewone view. Die rekende bij elke vraag van de
 --    app alles opnieuw uit, en Oracle schatte het aantal diensten fout
---    (3 in plaats van 75, door de DECODE). Daardoor koos hij een slecht
---    plan zonder de kernindex (zie docs/ontwerpkeuzes.md).
+--    (3 of 13 in plaats van 75, door de DECODE). Daardoor koos hij een
+--    slecht plan: soms zonder de kernindex, soms met de kernindex maar
+--    zonder STOPKEY. Elke keer iets anders (zie docs/ontwerpkeuzes.md).
 --    Een materialized view bewaart het resultaat (± 2.000 rijen) in een
 --    echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij
 --    niets meer uit te rekenen.
@@ -61,7 +62,7 @@ END;
 --    * REFRESH COMPLETE: bij verversen alles opnieuw uitrekenen. Een
 --      FAST (enkel de wijzigingen) refresh kan niet: de query heeft
 --      UNION, CONNECT BY en NOT EXISTS (getest met EXPLAIN_MVIEW in
---      tests/10_performantie_mv.sql). Alles opnieuw duurt 0,24 s.
+--      tests/10_performantie_mv.sql). Alles opnieuw duurt 0,14 à 0,24 s.
 --    * ON DEMAND: enkel verversen als wij het vragen. De dienstregeling
 --      verandert enkel bij een import, dus 04_transformatie.sql ververst
 --      ze op het einde. ON COMMIT is niet nodig: buiten de import
