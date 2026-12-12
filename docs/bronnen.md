@@ -110,7 +110,7 @@ Anthropic. (2026). *Claude* (Opus 5.5) [Groot taalmodel]. https://claude.ai/
 Anthropic. (2026). *Claude Code* [VS Code-extensie]. https://claude.com/claude-code
 
 - **Claude (chat), model Opus 5.5:** voor structuur, logica en debugging. Later in het project gebruikte ik Claude vooral om reviews en advies te geven op mijn aanpassingen. Gedeeld gesprek: https://claude.ai/share/48c720dd-1bba-4640-87c7-b148130e722a
-- **Claude Code** (in VS Code, zelfde model): rechtstreeks in de projectmap, om scripts, tests en documentatie aan te passen na de feedback (o.a. IDENTITY, de teller van favorieten, de materialized view en de bijhorende metingen), en om de uitvoer van de tests na te kijken tijdens een volledige herinstallatie. Alle scripts heb ik zelf uitgevoerd en de resultaten zelf gecontroleerd.
+- **Claude Code** (in VS Code, zelfde model): rechtstreeks in de projectmap, om scripts, tests en documentatie aan te passen (o.a. IDENTITY, de teller van favorieten, de materialized view en de bijhorende metingen), en om de uitvoer van de tests na te kijken tijdens een volledige herinstallatie. Alle scripts heb ik zelf uitgevoerd en de resultaten zelf gecontroleerd.
 
 Ik heb redelijk wat AI gebruikt, dus er staat zelfgeschreven uitleg bij elk individueel SQL-document en de bijbehorende tests.
 
