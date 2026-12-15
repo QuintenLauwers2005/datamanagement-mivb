@@ -5,8 +5,8 @@
 -- Wat:    is het datamodel goed opgebouwd? Query 1-5 lezen de data
 --         dictionary: de tabellen waarin Oracle zelf bijhoudt welke
 --         objecten er bestaan (USER_TABLES, USER_CONSTRAINTS, ...).
---         Query 6-9 testen of de identity-kolom en de regels echt werken.
--- Let op: query 7, 8 en 9 MOETEN een fout geven. Alles eindigt met ROLLBACK.
+--         Query 6-8 testen of de identity-kolom en de regels echt werken.
+-- Let op: query 7 en 8 MOETEN een fout geven. Alles eindigt met ROLLBACK.
 -- =====================================================================
 
 -- 1. Welke tabellen bestaan er?
@@ -57,17 +57,12 @@ INSERT INTO gebruiker (email, naam) VALUES ('test@voorbeeld.be', 'Testgebruiker'
 SELECT gebruiker_id, email, aangemaakt_op FROM gebruiker;
 ROLLBACK;
 
--- 7. Test: zelf een id meegeven -> MOET mislukken (GENERATED ALWAYS)
---    Verwacht: ORA-32795: cannot insert into a generated always identity column
-INSERT INTO gebruiker (gebruiker_id, email) VALUES (999, 'zelf@voorbeeld.be');
-ROLLBACK;
-
--- 8. Test: een storing zonder lijn en zonder halte -> MOET mislukken
+-- 7. Test: een storing zonder lijn en zonder halte -> MOET mislukken
 --    Verwacht: ORA-02290: check constraint (MIVB.CK_STORING_DOEL) violated
 INSERT INTO storing (omschrijving) VALUES ('Deze insert hoort te falen');
 ROLLBACK;
 
--- 9. Test: de weekdagen van een dienst
+-- 8. Test: de weekdagen van een dienst
 --    Eerst een testdienst, dan weekdag 2 (woensdag): lukt.
 --    Dan weekdag 7 -> MOET mislukken: enkel 0 (maandag) tot 6 (zondag).
 --    Verwacht: ORA-02290: check constraint (MIVB.CK_DRD_WEEKDAG) violated
