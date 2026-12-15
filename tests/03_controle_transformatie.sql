@@ -10,12 +10,30 @@
 -- 1. Is er onderweg niets verloren gegaan?
 --    Telt de rijen in de staging-tabel en in de modeltabel naast elkaar.
 --    Per lijn moeten beide getallen gelijk zijn.
+--    De weekdagen tellen anders: in staging tellen we alle enen in de 7
+--    kolommen (monday ... sunday), in het model de rijen in
+--    dienstregeling_dag. Elke 1 moet precies één rij geworden zijn.
 SELECT 'routes -> lijn'                 AS tabel, (SELECT COUNT(*) FROM stg_routes)         AS staging, (SELECT COUNT(*) FROM lijn)                        AS model FROM dual UNION ALL
 SELECT 'stops -> halte',                          (SELECT COUNT(*) FROM stg_stops),                    (SELECT COUNT(*) FROM halte)                              FROM dual UNION ALL
 SELECT 'calendar -> dienstregeling',              (SELECT COUNT(*) FROM stg_calendar),                 (SELECT COUNT(*) FROM dienstregeling)                     FROM dual UNION ALL
+SELECT 'calendar (enen) -> dienstregeling_dag',
+       (SELECT SUM(TO_NUMBER(monday) + TO_NUMBER(tuesday) + TO_NUMBER(wednesday) + TO_NUMBER(thursday)
+                 + TO_NUMBER(friday) + TO_NUMBER(saturday) + TO_NUMBER(sunday)) FROM stg_calendar),
+       (SELECT COUNT(*) FROM dienstregeling_dag)                                                                                                         FROM dual UNION ALL
 SELECT 'calendar_dates -> uitzondering',          (SELECT COUNT(*) FROM stg_calendar_dates),           (SELECT COUNT(*) FROM dienstregeling_uitzondering)        FROM dual UNION ALL
 SELECT 'trips -> rit',                            (SELECT COUNT(*) FROM stg_trips),                    (SELECT COUNT(*) FROM rit)                                FROM dual UNION ALL
 SELECT 'stop_times -> doortocht',                 (SELECT COUNT(*) FROM stg_stop_times),               (SELECT COUNT(*) FROM doortocht)                          FROM dual;
+
+-- 1b. Hoeveel diensten rijden er per weekdag (volgens het weekpatroon)?
+--     0 = maandag ... 6 = zondag. Verwacht (nageteld in calendar.txt):
+--     125 voor maandag tot vrijdag, 106 op zaterdag, 108 op zondag.
+--     Samen 839, hetzelfde getal als in query 1.
+--     Dit zijn alle diensten over de hele periode; op één concrete dag
+--     rijden er minder (zie test 05: 75 op een gewone woensdag).
+SELECT weekdag, COUNT(*) AS aantal_diensten
+FROM   dienstregeling_dag
+GROUP  BY weekdag
+ORDER  BY weekdag;
 
 -- 2. Welke vervoerstypes zijn er, en hoeveel lijnen heeft elk?
 --    Je zou Tram, Metro en Bus moeten zien.

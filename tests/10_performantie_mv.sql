@@ -3,12 +3,19 @@
 -- Uit te voeren als MIVB, NA 06_views.sql, als script (F5)
 --
 -- Brengt de materialized view mv_actieve_dienst iets op?
--- Het probleem van vroeger: v_actieve_dienst was een gewone view. Oracle
--- schatte 3 diensten op een dag terwijl het er 75 zijn, en koos daardoor
--- een plan zonder de kernindex (zie docs/ontwerpkeuzes.md, D5).
+-- Het probleem van vroeger: v_actieve_dienst was een gewone view. De
+-- weekdagen stonden toen nog in 7 kolommen (maandag ... zondag) en een
+-- DECODE koos de juiste kolom. Oracle schatte daardoor 3 of 13 diensten
+-- op een dag terwijl het er 75 zijn, en koos een slecht plan (zie
+-- docs/ontwerpkeuzes.md, D5).
 --
--- We bootsen de oude situatie na met twee tijdelijke views (_oud), net
--- zoals test 04 de indexen even weghaalt. Dan vergelijken we:
+-- Nu staan de weekdagen in dienstregeling_dag en is de DECODE weg. Is de
+-- materialized view dan nog nodig? Dat meten we hier.
+--
+-- We bootsen een gewone view na met twee tijdelijke views (_oud), net
+-- zoals test 04 de indexen even weghaalt. Die rekenen precies hetzelfde
+-- uit als de materialized view, maar opnieuw bij elke vraag. Dan
+-- vergelijken we:
 --   1. Kan de materialized view FAST ververst worden? (EXPLAIN_MVIEW)
 --   2. Geven oud en nieuw hetzelfde resultaat?
 --   3. De schatting: hoeveel diensten verwacht Oracle op 18/03?
@@ -59,23 +66,27 @@ END;
 
 -- ---------------------------------------------------------------------
 -- De oude situatie nabootsen (tijdelijk)
---   v_actieve_dienst_oud = de gewone view van vroeger (rekent alles
---                          opnieuw uit bij elke vraag)
+--   v_actieve_dienst_oud = dezelfde query als mv_actieve_dienst, maar als
+--                          gewone view (rekent alles opnieuw uit bij
+--                          elke vraag)
 --   v_vertrekken_oud     = v_vertrekken zoals vroeger, op die oude view
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_actieve_dienst_oud AS
-WITH dagen AS (
-  SELECT (SELECT MIN(startdatum) FROM dienstregeling) + LEVEL - 1 AS datum
-  FROM   dual
-  CONNECT BY LEVEL <= (SELECT MAX(einddatum) - MIN(startdatum) + 1 FROM dienstregeling)
+WITH periode AS (
+  SELECT MIN(startdatum) AS eerste, MAX(einddatum) AS laatste
+  FROM   dienstregeling
+),
+dagen AS (
+  SELECT eerste + LEVEL - 1 AS datum
+  FROM   periode
+  CONNECT BY LEVEL <= laatste - eerste + 1
 )
 SELECT d.datum, dr.service_id
 FROM   dagen d
-JOIN   dienstregeling dr ON d.datum BETWEEN dr.startdatum AND dr.einddatum
-WHERE  DECODE(d.datum - TRUNC(d.datum, 'IW'),
-              0, dr.maandag, 1, dr.dinsdag, 2, dr.woensdag, 3, dr.donderdag,
-              4, dr.vrijdag, 5, dr.zaterdag, 6, dr.zondag) = 1
-AND    NOT EXISTS (SELECT 1
+JOIN   dienstregeling dr     ON d.datum BETWEEN dr.startdatum AND dr.einddatum
+JOIN   dienstregeling_dag dd ON dd.service_id = dr.service_id
+                            AND dd.weekdag    = d.datum - TRUNC(d.datum, 'IW')
+WHERE  NOT EXISTS (SELECT 1
                    FROM   dienstregeling_uitzondering u
                    WHERE  u.service_id = dr.service_id
                    AND    u.datum = d.datum
@@ -124,8 +135,10 @@ FROM   dual;
 -- ---------------------------------------------------------------------
 -- 3. De schatting: hoeveel diensten rijden er op 18/03?
 --    Eerst het echte aantal (75), dan wat Oracle denkt (kolom Rows in
---    het plan). Resultaat: oude view 3 of 13 (hangt af van de
---    statistieken), materialized view 76.
+--    het plan).
+--    Vroeger (met de DECODE): gewone view 3 of 13, materialized view 76.
+--    Nu: noteer zelf wat de gewone view schat. Komt dat dicht bij 75,
+--    dan heeft de join de schatting verbeterd.
 -- ---------------------------------------------------------------------
 SELECT COUNT(*) AS echt_aantal_diensten
 FROM   mv_actieve_dienst
@@ -141,14 +154,16 @@ SELECT plan_table_output FROM TABLE(DBMS_XPLAN.DISPLAY(NULL, NULL, 'BASIC +ROWS 
 
 -- ---------------------------------------------------------------------
 -- 4. Het plan van de kernquery (Montgomery, 18/03, vanaf 8:00)
---    A. oud: wisselt. Eerste meting: IDX_RIT_SERVICE en geen kernindex.
---       Na een herinstallatie: wel de kernindex, maar sorteren (geen
---       STOPKEY), kost 580.
---    B. nieuw: verwacht INDEX RANGE SCAN op IDX_DOORTOCHT_HALTE_VERTREK,
---       en MV_ACTIEVE_DIENST via zijn index of een kleine full scan.
---    Let op: EXPLAIN PLAN is een voorspelling. Bij A schakelde Oracle
---    tijdens het uitvoeren om (adaptief plan), daarom meten we ook de
---    echte tijd in deel 5.
+--    A. gewone view. Vroeger (met de DECODE) wisselde dit: eerst
+--       IDX_RIT_SERVICE en geen kernindex, na een herinstallatie wel de
+--       kernindex maar sorteren (geen STOPKEY), kost 580.
+--       Nu: kijk of de kernindex en STOPKEY gebruikt worden.
+--    B. materialized view: verwacht INDEX RANGE SCAN op
+--       IDX_DOORTOCHT_HALTE_VERTREK, en MV_ACTIEVE_DIENST via zijn index
+--       of een kleine full scan.
+--    Let op: EXPLAIN PLAN is een voorspelling. Vroeger schakelde Oracle
+--    bij A tijdens het uitvoeren om (adaptief plan), daarom meten we ook
+--    de echte tijd in deel 5.
 -- ---------------------------------------------------------------------
 EXPLAIN PLAN FOR
 SELECT vertrek_sec, lijn, bestemming
@@ -300,7 +315,4 @@ DROP PROCEDURE meet_vertrekken_mv;
 DROP VIEW v_vertrekken_oud;
 DROP VIEW v_actieve_dienst_oud;
 
-BEGIN
-  DBMS_STATS.GATHER_TABLE_STATS(USER, 'MV_ACTIEVE_DIENST');
-END;
-/
+EXEC DBMS_STATS.GATHER_TABLE_STATS(USER, 'MV_ACTIEVE_DIENST');

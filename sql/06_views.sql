@@ -21,15 +21,11 @@
 
 -- ---------------------------------------------------------------------
 -- 0. Opruimen
---    Een materialized view kent geen CREATE OR REPLACE, dus eerst weg
---    als ze al bestaat.
+--    Een materialized view kent geen CREATE OR REPLACE, dus eerst weg.
+--    Na 02 bestaat ze niet meer (02 ruimt ze op). Dan geeft deze regel een
+--    foutmelding (ORA-12003). Dat is normaal: het script loopt verder.
 -- ---------------------------------------------------------------------
-BEGIN
-  FOR m IN (SELECT mview_name FROM user_mviews WHERE mview_name = 'MV_ACTIEVE_DIENST') LOOP
-    EXECUTE IMMEDIATE 'DROP MATERIALIZED VIEW ' || m.mview_name;
-  END LOOP;
-END;
-/
+DROP MATERIALIZED VIEW mv_actieve_dienst;
 
 -- ---------------------------------------------------------------------
 -- 1. mv_actieve_dienst: welke dienstregeling rijdt op welke dag?
@@ -37,23 +33,28 @@ END;
 --    B, behalve op die dag, en ook nog op die andere dag". Dit maakt
 --    daar een simpele lijst van: (datum, service_id).
 --
---    * CONNECT BY LEVEL maakt één rij per dag, van de vroegste startdatum
---      tot de laatste einddatum.
---    * datum - TRUNC(datum, 'IW') geeft 0 voor maandag tot 6 voor zondag.
---      'IW' (ISO-week) begint altijd op maandag, wat de taalinstellingen
---      ook zijn.
---    * Eerste deel: gewone dagen volgens de weekdagen, zonder de
---      geschrapte dagen (type 2).
---    * Tweede deel: de extra dagen (type 1).
+--    De query in stappen (WITH geeft elke stap een naam):
+--    * periode: de eerste en de laatste dag van de dienstregeling.
+--    * dagen: één rij per dag in die periode. CONNECT BY LEVEL herhaalt
+--      een rij tot er genoeg zijn; LEVEL telt mee: 1, 2, 3, ...
+--      eerste + LEVEL - 1 geeft dan elke datum (16/03, 17/03, ...).
+--    * Daarna: welke diensten rijden op die dag?
+--      - de datum ligt in de periode van de dienst;
+--      - de weekdag staat in dienstregeling_dag.
+--        datum - TRUNC(datum, 'IW') geeft 0 voor maandag tot 6 voor zondag
+--        ('IW' = ISO-week, begint altijd op maandag);
+--      - en de dag is niet geschrapt (geen uitzondering van type 2).
+--    * Tweede deel: de extra dagen (uitzondering van type 1).
 --    * UNION (en niet UNION ALL) haalt dubbels weg, voor als een dag
 --      zowel gewoon als extra vermeld staat.
 --
 --    Waarom een MATERIALIZED view?
 --    Vroeger was dit een gewone view. Die rekende bij elke vraag van de
---    app alles opnieuw uit, en Oracle schatte het aantal diensten fout
---    (3 of 13 in plaats van 75, door de DECODE). Daardoor koos hij een
---    slecht plan: soms zonder de kernindex, soms met de kernindex maar
---    zonder STOPKEY. Elke keer iets anders (zie docs/ontwerpkeuzes.md).
+--    app alles opnieuw uit. In die versie stonden de weekdagen nog in 7
+--    kolommen en koos een DECODE de juiste kolom. Oracle schatte het
+--    aantal diensten daardoor fout (3 of 13 in plaats van 75), en koos
+--    een slecht plan: soms zonder de kernindex, soms met de kernindex
+--    maar zonder STOPKEY (zie docs/ontwerpkeuzes.md).
 --    Een materialized view bewaart het resultaat (± 2.000 rijen) in een
 --    echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij
 --    niets meer uit te rekenen.
@@ -74,15 +75,21 @@ CREATE MATERIALIZED VIEW mv_actieve_dienst
 BUILD IMMEDIATE
 REFRESH COMPLETE ON DEMAND
 AS
+WITH periode AS (
+  SELECT MIN(startdatum) AS eerste, MAX(einddatum) AS laatste
+  FROM   dienstregeling
+),
+dagen AS (
+  SELECT eerste + LEVEL - 1 AS datum
+  FROM   periode
+  CONNECT BY LEVEL <= laatste - eerste + 1
+)
 SELECT d.datum, dr.service_id
-FROM   (SELECT (SELECT MIN(startdatum) FROM dienstregeling) + LEVEL - 1 AS datum
-        FROM   dual
-        CONNECT BY LEVEL <= (SELECT MAX(einddatum) - MIN(startdatum) + 1 FROM dienstregeling)) d
-JOIN   dienstregeling dr ON d.datum BETWEEN dr.startdatum AND dr.einddatum
-WHERE  DECODE(d.datum - TRUNC(d.datum, 'IW'),
-              0, dr.maandag, 1, dr.dinsdag, 2, dr.woensdag, 3, dr.donderdag,
-              4, dr.vrijdag, 5, dr.zaterdag, 6, dr.zondag) = 1
-AND    NOT EXISTS (SELECT 1
+FROM   dagen d
+JOIN   dienstregeling dr     ON d.datum BETWEEN dr.startdatum AND dr.einddatum
+JOIN   dienstregeling_dag dd ON dd.service_id = dr.service_id
+                            AND dd.weekdag    = d.datum - TRUNC(d.datum, 'IW')
+WHERE  NOT EXISTS (SELECT 1
                    FROM   dienstregeling_uitzondering u
                    WHERE  u.service_id = dr.service_id
                    AND    u.datum = d.datum
@@ -100,10 +107,7 @@ CREATE UNIQUE INDEX uk_mv_actieve_dienst ON mv_actieve_dienst (datum, service_id
 
 -- Statistieken: daar draait het net om. Nu weet Oracle hoeveel diensten
 -- er per dag rijden.
-BEGIN
-  DBMS_STATS.GATHER_TABLE_STATS(USER, 'MV_ACTIEVE_DIENST');
-END;
-/
+EXEC DBMS_STATS.GATHER_TABLE_STATS(USER, 'MV_ACTIEVE_DIENST');
 
 -- v_actieve_dienst blijft bestaan als gewone view op de materialized
 -- view. Zo blijven de rechten van de analist (09) en test 05 werken.

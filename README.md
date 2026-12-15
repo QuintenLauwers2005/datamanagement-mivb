@@ -23,8 +23,8 @@ stappen die nodig zijn om de data in het model te krijgen.
 | Transformatie naar de juiste datatypes | | [04_transformatie.sql](sql/04_transformatie.sql) | [03_controle_transformatie.sql](tests/03_controle_transformatie.sql) |
 
 De data dictionary (`USER_TABLES`, `USER_CONSTRAINTS`, `USER_TAB_IDENTITY_COLS`, ...) komt
-enkel als hulpmiddel voor: de opruimblokken bovenaan 01, 02 en 05 kijken wat er al
-bestaat, en [02_controle_model.sql](tests/02_controle_model.sql) controleert er de structuur mee.
+enkel als hulpmiddel: [02_controle_model.sql](tests/02_controle_model.sql) controleert er de
+structuur mee.
 
 ## Dataset
 
@@ -134,6 +134,21 @@ SQL-scripts open je in een worksheet en voer je uit als script (**F5**) met de
 vermelde connectie. Voer ze uit in deze volgorde. Na elke stap kan je meteen de
 bijhorende test draaien (kolom *Na* in de tabel bij [Tests](#tests)).
 
+**Foutmeldingen "bestaat niet" zijn normaal.** Bovenaan de scripts staan gewone
+`DROP`-opdrachten, zodat je elk script opnieuw kan draaien. Bestaat het object nog
+niet (bv. bij de eerste installatie), dan geeft die DROP een fout en loopt het script
+gewoon verder. Bij elk script staat in het commentaar welke fout verwacht is:
+
+| Script | Normale fout als het object nog niet bestaat |
+|---|---|
+| 01, 02 | ORA-00942 (table or view does not exist) |
+| 02, 06 | ORA-12003 (materialized view does not exist) |
+| 04 | ORA-23401 bij het verversen van de materialized view, als 06 nog niet gedraaid heeft |
+| 05 | ORA-01418 (specified index does not exist) |
+| 08 | ORA-01918 (user does not exist), ORA-01919 (role does not exist) |
+
+Elke andere fout is een echt probleem.
+
 Vervang in 00 `<wachtwoord>` door je eigen wachtwoord, voer het uit, en sla het
 bestand daarna **niet** op (of zet het terug), zodat het wachtwoord niet in git
 belandt.
@@ -172,6 +187,7 @@ Alle scripts zijn herhaalbaar. Let op drie afhankelijkheden:
   `EXEC DBMS_MVIEW.REFRESH('MV_ACTIEVE_DIENST', 'C')`; anders toont de app nog de
   oude diensten.
 - `04_transformatie.sql` maakt de tabellen eerst leeg, ook favorieten en storingen.
+  Voer daarna altijd `05_indexen.sql` opnieuw uit: dat bouwt de indexen vers en compact op.
 - `08_rollen_en_gebruikers.sql` verwijdert de rollen en maakt ze opnieuw aan;
   voer daarna altijd `09_grants.sql` opnieuw uit.
 

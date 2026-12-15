@@ -15,16 +15,17 @@
 
 -- 0. Opruimen
 --    Verwijdert de bestaande indexen, zodat je het script opnieuw kan
---    draaien.
-BEGIN
-  FOR i IN (SELECT index_name FROM user_indexes
-            WHERE index_name IN ('IDX_DOORTOCHT_HALTE', 'IDX_DOORTOCHT_HALTE_VERTREK',
-                                 'IDX_RIT_LIJN', 'IDX_RIT_SERVICE', 'IDX_HALTE_STATION',
-                                 'IDX_FAV_HALTE', 'IDX_STORING_LIJN', 'IDX_STORING_HALTE')) LOOP
-    EXECUTE IMMEDIATE 'DROP INDEX ' || i.index_name;
-  END LOOP;
-END;
-/
+--    draaien en de indexen vers (en compact) opgebouwd worden.
+--    Kom je van 02, dan zijn ze al weg: ze verdwijnen mee met de tabellen.
+--    Dan geeft elke DROP een foutmelding (ORA-01418). Dat is normaal: het
+--    script loopt verder.
+DROP INDEX idx_doortocht_halte_vertrek;
+DROP INDEX idx_rit_lijn;
+DROP INDEX idx_rit_service;
+DROP INDEX idx_halte_station;
+DROP INDEX idx_fav_halte;
+DROP INDEX idx_storing_lijn;
+DROP INDEX idx_storing_halte;
 
 -- ---------------------------------------------------------------------
 -- 1. De belangrijkste index: volgende vertrekken aan een halte

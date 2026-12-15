@@ -100,13 +100,28 @@ Deze data is sterk relationeel, de kernvraag heeft joins nodig, en de belangrijk
 - stop_times wordt geladen met SQL*Loader in `DIRECT=TRUE`-modus: direct path load schrijft rechtstreeks naar de datablokken en is veel sneller bij 1,5 miljoen rijen.
 - De control files gebruiken `TRUNCATE`, zodat opnieuw laden geen dubbele rijen geeft.
 
+## Vereenvoudiging na feedback van de docent
+
+Bij de verdediging vond de docent sommige code omslachtig. Daarop is het volgende aangepast:
+
+| Wat | Vroeger | Nu | Waarom |
+|---|---|---|---|
+| Weekdagen van een dienst | 7 kolommen `maandag` … `zondag` in `dienstregeling`, elk 0 of 1 (zoals GTFS) | aparte tabel `dienstregeling_dag (service_id, weekdag)`, één rij per dag waarop de dienst rijdt | 7 kolommen van hetzelfde soort is een herhalende groep; met een rij per dag volstaat een gewone join, zonder `DECODE` |
+| Datums in de materialized view | geneste subqueries rond `CONNECT BY LEVEL` | `WITH periode AS (...), dagen AS (...)`: elke stap een naam | leesbaarder, zelfde resultaat |
+| Vertalingen in 04 | 4 keer een `LEFT JOIN` op een subquery met `GROUP BY` | per kolom een korte subquery: "zoek de vertaling van deze naam" | korter; geen vertaling geeft gewoon NULL |
+| Tijdomrekening in 04 | 6 keer `LPAD(...)` | `LPAD` één keer in een binnenste SELECT | minder herhaling |
+| Opruimen bovenaan 01, 02, 04, 05, 06, 08 | PL/SQL-lussen over de data dictionary met `EXECUTE IMMEDIATE` (in 08 met collecties en foutcodes) | gewone `DROP`-opdrachten en `EXEC` | rechtstreeks leesbaar. Prijs: bestaat een object nog niet, dan geeft de DROP een onschuldige foutmelding (zie README). Oracle 21c kent nog geen `DROP ... IF EXISTS` (pas vanaf 23ai) |
+
+De metingen in dit document zijn gedaan met de vorige versie. De meting van de materialized view (test 10) vergelijkt nu met een gewone view zonder `DECODE`; zie die sectie.
+
 ## Datamodel (sql/02_model_tabellen.sql)
 
 - **Natuurlijke sleutels voor de GTFS-tabellen.** De GTFS-codes zijn uniek en stabiel binnen één dataset en blijven dus de primaire sleutel. Surrogaatsleutels overwogen: ze zouden `doortocht` en de indexen erop ruwweg 20 à 30 MB kleiner maken, maar elke koppeling bij de import vraagt dan een extra join op de GTFS-code. Bij deze datasetgrootte weegt die winst niet op tegen de extra complexiteit.
 - **Surrogaatsleutels voor de eigen tabellen** (gebruiker, storing): daar bestaat geen natuurlijke code. Een e-mailadres kan veranderen en is daarom een UNIQUE-constraint, geen PK.
+- **Weekdagen in een aparte tabel `dienstregeling_dag`** (service_id, weekdag), met weekdag 0 = maandag … 6 = zondag en een CHECK op 0–6. GTFS levert 7 kolommen met 0 of 1; dat is een herhalende groep. Met één rij per rijdende dag is de vraag "rijdt deze dienst op deze datum?" een gewone join op `datum - TRUNC(datum, 'IW')`. Oracle 21c heeft bovendien geen BOOLEAN-kolom in tabellen, dus 7 ja/nee-kolommen hadden elk een `NUMBER(1)` met een CHECK nodig. Prijs: een vraag als "rijdt deze dienst op maandag?" is nu een opzoeking in plaats van een kolom (zie test 05, query 9 en 10).
 - **`lijn` krijgt `lange_naam_fr` en `lange_naam_nl`**, net zoals `halte`: de vertalingen bestaan voor beide.
 - **Benoemde constraints** (pk_, fk_, uk_, ck_): een fout zoals `CK_STORING_DOEL violated` zegt meteen wat er mis is, en ze zijn herkenbaar in USER_CONSTRAINTS.
-- **ON DELETE CASCADE enkel bij identificerende relaties** (rit → doortocht, dienstregeling → uitzondering, gebruiker → favoriete_halte): die rijen hebben geen betekenis zonder hun ouder. Bij de andere relaties niet: een lijn verwijderen waaraan nog ritten hangen moet geweigerd worden.
+- **ON DELETE CASCADE enkel bij identificerende relaties** (rit → doortocht, dienstregeling → weekdagen en uitzonderingen, gebruiker → favoriete_halte): die rijen hebben geen betekenis zonder hun ouder. Bij de andere relaties niet: een lijn verwijderen waaraan nog ritten hangen moet geweigerd worden.
 - **CHECK-constraints dwingen bedrijfsregels af in de database**, niet enkel in de applicatie: een storing heeft minstens een lijn of halte; een opgeloste storing heeft een eindtijd en een actieve niet; vertrek kan niet vóór aankomst liggen.
 - **Foreign keys krijgen in Oracle geen automatische index** (PK en UNIQUE wel). Indexen op FK-kolommen zoals `doortocht.halte_id` komen bewust in 05_indexen.sql, zodat het effect meetbaar is.
 
@@ -122,13 +137,14 @@ Deze data is sterk relationeel, de kernvraag heeft joins nodig, en de belangrijk
 ## Transformatie (sql/04_transformatie.sql)
 
 - **Van staging naar model met INSERT ... SELECT**, met de omzetting naar de juiste datatypes in de SELECT. Fouten in de data komen zo als duidelijke Oracle-fout boven, in plaats van stil verkeerde waarden in te laden.
-- **Tijden:** `'HH:MM:SS'` wordt `uur*3600 + minuut*60 + seconde`. LPAD maakt eerst van `4:26:00` een `04:26:00`, zodat SUBSTR op vaste posities kan werken.
+- **Tijden:** `'HH:MM:SS'` wordt `uur*3600 + minuut*60 + seconde`. Een binnenste SELECT maakt met LPAD eerst van `4:26:00` een `04:26:00`, zodat de buitenste SELECT met SUBSTR op vaste posities kan knippen.
+- **Weekdagen:** voor elke 1 in de kolommen monday … sunday komt er een rij in `dienstregeling_dag`: zeven korte SELECTs, onder elkaar geplakt met UNION ALL. Test 03 controleert dat het aantal enen (839) gelijk is aan het aantal rijen.
 - **Decimaalteken:** de coördinaten gebruiken een punt. Met Belgische instellingen verwacht Oracle een komma, daarom zet het script `NLS_NUMERIC_CHARACTERS` voor de sessie vast.
-- **Vertalingen:** gekoppeld via de originele tekst (`field_value`). `MAX(translation)` met GROUP BY garandeert één vertaling per naam, zodat de join geen dubbele haltes kan opleveren. Een ontbrekende vertaling blijft NULL: "geen vertaling bekend" is iets anders dan "de Nederlandse naam is gelijk aan de Franse". De views vullen het op met COALESCE.
+- **Vertalingen:** opgezocht via de originele tekst (`field_value`), met per taal een korte subquery in de SELECT. Is er geen vertaling, dan geeft die NULL en komt de halte of lijn toch mee (een gewone JOIN zou ze laten wegvallen). `MAX(translation)` garandeert één waarde per naam, ook als een naam ooit twee vertalingen zou hebben. Een ontbrekende vertaling blijft NULL: "geen vertaling bekend" is iets anders dan "de Nederlandse naam is gelijk aan de Franse". De views vullen het op met COALESCE.
 - **Haltes in twee stappen:** eerst alle haltes zonder station, daarna `station_id` invullen met een UPDATE. Bij de zelfverwijzing moet het station al bestaan voor een perron ernaar kan verwijzen; zo speelt de volgorde van de rijen geen rol.
 - **Herhaalbaar:** het script maakt de tabellen eerst leeg, kinderen voor ouders. `doortocht` met TRUNCATE (snel, geen undo, kan omdat geen enkele tabel ernaar verwijst); de andere met DELETE, omdat TRUNCATE niet mag op een tabel waarnaar een foreign key verwijst.
 - **Geen `APPEND`-hint voor doortocht:** een direct-path insert wordt door Oracle genegeerd zolang er foreign keys op de tabel staan. Constraints tijdelijk uitschakelen zou sneller zijn, maar dan controleert de database de data niet bij het laden.
-- **Indexen op doortocht herbouwen na het laden** (`ALTER INDEX ... REBUILD`): tijdens het laden groeien ze rij per rij met half gevulde blokken. Gemeten: pk_doortocht van 104 naar 56 MB.
+- **De primaire sleutel van doortocht herbouwen na het laden** (`ALTER INDEX pk_doortocht REBUILD`): tijdens het laden groeit die rij per rij met half gevulde blokken. Gemeten: van 104 naar 56 MB. De andere indexen maakt 05 daarna vers aan; daarom moet 05 na elke 04 opnieuw.
 - **Statistieken verzamelen na het laden** (`DBMS_STATS.GATHER_SCHEMA_STATS`): de optimizer baseert zijn uitvoeringsplan op statistieken. Zonder actuele statistieken zijn de EXPLAIN PLAN-metingen bij de indexen niet betrouwbaar.
 
 ## Indexen (sql/05_indexen.sql)
@@ -156,12 +172,14 @@ Dezelfde kernquery voor 50 haltes, tweede ronde gemeten (data al in het geheugen
 - **Tijden:** zonder index lijkt 1 s voor 50 zoekopdrachten nog snel, omdat de tabel volledig in het geheugen zit. Het verschil zit in de kost (factor 78) en in schaalbaarheid: met veel gelijktijdige gebruikers betekent A een full scan van 1,5 miljoen rijen per zoekopdracht.
 
 Grootte: tabel doortocht 72 MB, idx_doortocht_halte_vertrek 37 MB, pk_doortocht 104 MB na het laden en 56 MB na `ALTER INDEX ... REBUILD`.
-- Het grootste deel van het verschil komt door het laden: de PK bestond al en groeide rij per rij, met half gevulde blokken na elke splitsing. De andere index werd achteraf in één keer gebouwd en is daardoor compact. Daarom herbouwt 04_transformatie.sql de indexen op doortocht na het laden.
+- Het grootste deel van het verschil komt door het laden: de PK bestond al en groeide rij per rij, met half gevulde blokken na elke splitsing. De andere index werd achteraf in één keer gebouwd en is daardoor compact. Daarom herbouwt 04_transformatie.sql de primaire sleutel van doortocht na het laden.
 - Het resterende verschil (56 tegenover 37 MB) komt door de lange natuurlijke sleutel (rit_id, tot 18 tekens). Surrogaatsleutels zouden naar schatting 35–45 MB besparen; bewust niet gedaan, omdat dat ruim binnen de limieten valt en de import eenvoudiger houdt.
 
 ### Uitvoeringsplan van de kernquery via v_vertrekken (D5)
 
 Dezelfde kernquery, maar nu via de view `v_vertrekken` (halte 0089, 18/03, vanaf 8:00).
+
+*Deze analyse gebeurde met de eerste versie: v_actieve_dienst was toen een gewone view, en de weekdagen stonden nog in 7 kolommen, gekozen met een `DECODE`. Ze verklaart waarom de materialized view en later de tabel `dienstregeling_dag` er gekomen zijn.*
 
 **Wat ik zag.** EXPLAIN PLAN koos een plan zonder de kernindex (plan hash 2578046037, kost 510): Oracle begon bij `v_actieve_dienst`, zocht alle ritten van die diensten via `IDX_RIT_SERVICE` en controleerde per rit via `PK_DOORTOCHT` of hij langs halte 0089 komt.
 
@@ -194,13 +212,13 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 
 - **Waarom views:** ze verbergen de complexiteit van het model. De app hoeft niet te weten hoe dienstregelingen, uitzonderingen en seconden sinds middernacht werken. Ze zijn ook de basis voor de beveiliging: gebruikers krijgen rechten op views, niet op de tabellen.
 - **Vier views:**
-  - `v_actieve_dienst`: rekent calendar (periode + weekdagen) en calendar_dates (uitzonderingen) om naar een lijst (datum, service_id). Bouwsteen voor de andere views.
+  - `v_actieve_dienst`: de lijst (datum, service_id) uit de materialized view `mv_actieve_dienst`, die de periode, de weekdagen (`dienstregeling_dag`) en de uitzonderingen omrekent. Bouwsteen voor de andere views.
   - `v_vertrekken`: hoofdview van de app, alle vertrekken per halte en dienstdag met lijn, bestemming en echt vertrekmoment.
   - `v_ritten_per_lijn_per_uur`: rapport voor de analist.
   - `v_actieve_storingen`: lopende storingen met leesbare namen, zonder de opgeloste storingen.
 - **Geen view "vertrekken van vandaag":** de dataset loopt van 16/03 tot 12/04/2026, dus een filter op SYSDATE zou nu niets tonen. De views werken voor elke datum; de app geeft de datum mee. In een echte omgeving wordt de GTFS-feed wekelijks vernieuwd, en valt vandaag altijd binnen de periode.
 - **Weekdag via `datum - TRUNC(datum, 'IW')`:** geeft 0 (maandag) tot 6 (zondag), onafhankelijk van de taalinstellingen. `TO_CHAR(datum, 'D')` hangt af van NLS_TERRITORY: in België is maandag 1, in de VS is zondag 1.
-- **Datums genereren met `CONNECT BY LEVEL`:** één rij per dag tussen de vroegste start- en laatste einddatum, zonder een aparte kalendertabel.
+- **Datums genereren met `CONNECT BY LEVEL`:** één rij per dag tussen de vroegste start- en laatste einddatum, zonder een aparte kalendertabel. De query staat in stappen met `WITH`: `periode` (eerste en laatste dag) en `dagen` (`eerste + LEVEL - 1`, herhaald tot `laatste - eerste + 1` rijen).
 - **UNION in plaats van UNION ALL** in v_actieve_dienst: een dienst die volgens de weekdagen rijdt en ook als extra dag vermeld staat, mag maar één keer voorkomen.
 - **Eindhalte weggelaten in v_vertrekken:** de laatste halte van een rit is een aankomst, geen vertrek. Bij de eerste test toonde Montgomery trams 39 en 44 met bestemming MONTGOMERY: ritten die daar eindigen. Een doortocht telt enkel als vertrek als er voor dezelfde rit een doortocht met een hoger volgnummer bestaat (`EXISTS`); die controle gebruikt de primaire sleutel (rit_id, volgnummer), zichtbaar als INDEX RANGE SCAN op PK_DOORTOCHT in het plan. Een eerste versie gebruikte `NOT EXISTS` en hield daardoor net enkel de eindhaltes over; de controlequery toonde dat meteen.
 - **Echt vertrekmoment = dienstdag + vertrek_sec / 86400:** GTFS-tijden tellen vanaf het begin van de dienstdag. 27:58 op 18/03 wordt zo correct 19/03 om 03:58.
@@ -212,7 +230,7 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 
 ## Materialized view mv_actieve_dienst (sql/06_views.sql)
 
-**Het probleem.** v_actieve_dienst was een gewone view. Bij elke vraag van de app rekende Oracle opnieuw de datums uit (`CONNECT BY`), de weekdagen en de uitzonderingen. Bovendien schatte hij het aantal diensten op een dag veel te laag: EXPLAIN PLAN verwacht **3 tot 13** diensten op 18/03 (afhankelijk van de statistieken, zie de meting en D5), terwijl er **75** rijden. De `DECODE` op de weekdag verbergt dat voor de optimizer. Met zo weinig diensten lijkt de weg via IDX_RIT_SERVICE goedkoop. Daardoor liet Oracle de kernindex IDX_DOORTOCHT_HALTE_VERTREK soms links liggen, en ook als hij ze wel gebruikte, haalde hij alle ±540 doortochten op en sorteerde ze (geen STOPKEY).
+**Het probleem (eerste versie).** v_actieve_dienst was een gewone view. Bij elke vraag van de app rekende Oracle opnieuw de datums uit (`CONNECT BY`), de weekdagen en de uitzonderingen. Bovendien schatte hij het aantal diensten op een dag veel te laag: EXPLAIN PLAN verwacht **3 tot 13** diensten op 18/03 (afhankelijk van de statistieken, zie de meting en D5), terwijl er **75** rijden. De `DECODE` op de weekdag verbergt dat voor de optimizer. Met zo weinig diensten lijkt de weg via IDX_RIT_SERVICE goedkoop. Daardoor liet Oracle de kernindex IDX_DOORTOCHT_HALTE_VERTREK soms links liggen, en ook als hij ze wel gebruikte, haalde hij alle ±540 doortochten op en sorteerde ze (geen STOPKEY).
 
 **Het ontwerp.**
 - **Materialized view:** `mv_actieve_dienst` bewaart het resultaat (2.117 rijen: ±28 dagen × ±75 diensten) in een echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij bij een vraag niets meer uit te rekenen. `v_actieve_dienst` blijft bestaan als dunne view erop, zodat de rechten van de analist en test 05 blijven werken. `v_vertrekken` en `v_ritten_per_lijn_per_uur` lezen rechtstreeks uit de materialized view.
@@ -222,11 +240,14 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 - **Statistieken:** 06 verzamelt ze meteen na het aanmaken, en 04 doet het na het verversen (stap 7). Precies daardoor klopt de schatting: 76 verwacht tegenover 75 echt.
 - **Rechten:** MIVB had het systeemrecht CREATE MATERIALIZED VIEW niet. Dat geeft SYSTEM in `00_users_en_rollen.sql`, want MIVB heeft geen admin-rechten en kan zichzelf geen recht geven. De andere gebruikers hebben geen rechten op de materialized view nodig: ze lezen via de views van MIVB.
 - **Waarom geen gewone tabel die 04 vult?** Dat zou even snel zijn, maar dan staat de logica (weekpatroon en uitzonderingen) als INSERT ... SELECT in het importscript, los van de rest. Een materialized view houdt de definitie en het resultaat samen, Oracle kent de afhankelijkheid van de basistabellen, en verversen is één aanroep (`DBMS_MVIEW.REFRESH`).
+- **Sinds de vereenvoudiging** staat de `DECODE` er niet meer in: de query joint op `dienstregeling_dag`. De materialized view blijft: het resultaat staat klaar en heeft echte statistieken. Of een gewone view zonder `DECODE` nu ook goed geschat wordt, meet test 10 (zie hieronder).
 - **Verband met de teller:** dit is ook denormalisatie voor performantie, maar dan berekend op het moment van de import en niet met een trigger per rij. Bij 1,5 miljoen doortochten zou een trigger per rij het inladen fors vertragen (vergelijk de meting in tests/09_performantie_teller.sql).
 
 ### Meting (tests/10_performantie_mv.sql)
 
 De oude situatie is tijdelijk nagebootst met twee views die op `_oud` eindigen, net zoals test 04 de indexen even weghaalt.
+
+*De metingen hieronder zijn gedaan met de eerste versie, waarin de gewone view nog een `DECODE` op 7 weekdagkolommen had. Sinds de vereenvoudiging bouwt test 10 de gewone view na met de join op `dienstregeling_dag`; de nieuwe cijfers volgen na de volgende herinstallatie.*
 
 - **Hetzelfde resultaat:** beide versies geven dezelfde 2.117 paren van datum en dienst (0 verschillen in beide richtingen), en voor Montgomery op 18/03 vanaf 8:00 telkens 231 vertrekken.
 

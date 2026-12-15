@@ -14,34 +14,18 @@
 -- =====================================================================
 
 -- 0. Opruimen
---    Probeert de demogebruikers en rollen te verwijderen. Bestaan ze nog
---    niet, dan geeft Oracle een fout (-1918 voor een gebruiker, -1919 voor
---    een rol). Die negeren we. Elke andere fout wordt wel getoond (RAISE).
---    DROP USER ... CASCADE verwijdert de gebruiker met alles wat hij bezit.
-DECLARE
-  TYPE t_namen IS TABLE OF VARCHAR2(30);
-  v_users t_namen := t_namen('MIVB_APP', 'MIVB_BEHEERDER', 'MIVB_ANALIST');
-  v_roles t_namen := t_namen('APP_PUBLIEK', 'BEHEERDER', 'ANALIST');
-BEGIN
-  FOR i IN 1 .. v_users.COUNT LOOP
-    BEGIN
-      EXECUTE IMMEDIATE 'DROP USER ' || v_users(i) || ' CASCADE';
-    EXCEPTION
-      WHEN OTHERS THEN
-        IF SQLCODE != -1918 THEN RAISE; END IF;
-    END;
-  END LOOP;
-
-  FOR i IN 1 .. v_roles.COUNT LOOP
-    BEGIN
-      EXECUTE IMMEDIATE 'DROP ROLE ' || v_roles(i);
-    EXCEPTION
-      WHEN OTHERS THEN
-        IF SQLCODE != -1919 THEN RAISE; END IF;
-    END;
-  END LOOP;
-END;
-/
+--    Verwijdert de demogebruikers en de rollen, zodat je het script
+--    opnieuw kan draaien. DROP USER ... CASCADE verwijdert de gebruiker met
+--    alles wat hij bezit.
+--    De allereerste keer bestaan ze nog niet. Dan geeft Oracle een fout
+--    (ORA-01918 voor een gebruiker, ORA-01919 voor een rol). Dat is
+--    normaal: het script loopt verder.
+DROP USER mivb_app       CASCADE;
+DROP USER mivb_beheerder CASCADE;
+DROP USER mivb_analist   CASCADE;
+DROP ROLE app_publiek;
+DROP ROLE beheerder;
+DROP ROLE analist;
 
 -- 1. Drie rollen
 --    * app_publiek: de reisinfo-app (reizigers)

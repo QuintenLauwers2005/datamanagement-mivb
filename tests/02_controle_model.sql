@@ -10,6 +10,7 @@
 -- =====================================================================
 
 -- 1. Welke tabellen bestaan er? (de staging-tabellen laten we weg)
+--    Verwacht: 11 tabellen, waaronder DIENSTREGELING_DAG.
 SELECT table_name
 FROM   user_tables
 WHERE  table_name NOT LIKE 'STG\_%' ESCAPE '\'
@@ -66,4 +67,16 @@ ROLLBACK;
 --    Dit MOET mislukken: een storing gaat altijd over een lijn of halte.
 --    Verwachte fout: ORA-02290: check constraint (MIVB.CK_STORING_DOEL) violated
 INSERT INTO storing (omschrijving) VALUES ('Deze insert hoort te falen');
+ROLLBACK;
+
+-- 9. Test: de weekdagen van een dienst
+--    Eerst een testdienst, dan twee weekdagen:
+--    * weekdag 2 (woensdag) moet lukken;
+--    * weekdag 7 MOET mislukken: er zijn maar 7 dagen, 0 = maandag ... 6 = zondag.
+--      Verwachte fout: ORA-02290: check constraint (MIVB.CK_DRD_WEEKDAG) violated
+--    ROLLBACK op het einde: de testrijen willen we niet bewaren.
+INSERT INTO dienstregeling (service_id, startdatum, einddatum)
+VALUES ('TEST', DATE '2026-03-16', DATE '2026-04-12');
+INSERT INTO dienstregeling_dag (service_id, weekdag) VALUES ('TEST', 2);
+INSERT INTO dienstregeling_dag (service_id, weekdag) VALUES ('TEST', 7);
 ROLLBACK;

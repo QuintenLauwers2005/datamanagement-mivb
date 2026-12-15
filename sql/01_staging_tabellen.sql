@@ -15,16 +15,18 @@
 -- =====================================================================
 
 -- 0. Opruimen
---    Gooit alle bestaande tabellen die met STG_ beginnen weg, zodat je
---    het script opnieuw kan draaien zonder "tabel bestaat al".
---    ESCAPE '\' is nodig omdat _ in een LIKE anders "eender welk teken" is.
-BEGIN
-  FOR t IN (SELECT table_name FROM user_tables
-            WHERE table_name LIKE 'STG\_%' ESCAPE '\') LOOP
-    EXECUTE IMMEDIATE 'DROP TABLE ' || t.table_name || ' PURGE';
-  END LOOP;
-END;
-/
+--    Gooit de staging-tabellen weg, zodat je het script opnieuw kan
+--    draaien zonder "tabel bestaat al". PURGE: meteen weg, niet eerst
+--    naar de prullenbak.
+--    De allereerste keer bestaan ze nog niet. Dan geeft elke DROP een
+--    foutmelding (ORA-00942). Dat is normaal: het script loopt verder.
+DROP TABLE stg_routes         PURGE;
+DROP TABLE stg_stops          PURGE;
+DROP TABLE stg_calendar       PURGE;
+DROP TABLE stg_calendar_dates PURGE;
+DROP TABLE stg_trips          PURGE;
+DROP TABLE stg_stop_times     PURGE;
+DROP TABLE stg_translations   PURGE;
 
 -- 1. Lijnen (routes.txt)
 CREATE TABLE stg_routes (

@@ -8,6 +8,7 @@ erDiagram
     vervoerstype ||--o{ lijn : "heeft"
     lijn ||--o{ rit : "rijdt"
     dienstregeling ||--o{ rit : "bepaalt wanneer"
+    dienstregeling ||--o{ dienstregeling_dag : "rijdt op"
     dienstregeling ||--o{ dienstregeling_uitzondering : "heeft"
     rit ||--|{ doortocht : "passeert"
     halte ||--o{ doortocht : "bediend door"
@@ -34,15 +35,13 @@ erDiagram
 
     dienstregeling {
         VARCHAR2 service_id PK "VARCHAR2(10)"
-        NUMBER maandag "NUMBER(1) CHECK 0/1"
-        NUMBER dinsdag "NUMBER(1) CHECK 0/1"
-        NUMBER woensdag "NUMBER(1) CHECK 0/1"
-        NUMBER donderdag "NUMBER(1) CHECK 0/1"
-        NUMBER vrijdag "NUMBER(1) CHECK 0/1"
-        NUMBER zaterdag "NUMBER(1) CHECK 0/1"
-        NUMBER zondag "NUMBER(1) CHECK 0/1"
         DATE startdatum
-        DATE einddatum
+        DATE einddatum "CHECK einddatum >= startdatum"
+    }
+
+    dienstregeling_dag {
+        VARCHAR2 service_id PK, FK "VARCHAR2(10)"
+        NUMBER weekdag PK "NUMBER(1) CHECK 0-6, 0 = maandag"
     }
 
     dienstregeling_uitzondering {

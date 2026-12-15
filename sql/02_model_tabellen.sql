@@ -16,25 +16,26 @@
 -- =====================================================================
 
 -- 0. Opruimen
---    Verwijdert de bestaande modeltabellen, zodat je het script opnieuw
---    kan draaien. CASCADE CONSTRAINTS ruimt ook de foreign keys mee op.
---    STORING_LOG staat er nog bij om de oude auditlog op te ruimen in een
---    databank die al een vorige versie van het project had.
---    De materialized view uit 06 hangt van deze tabellen af, dus die gaat
---    eerst weg. 06 maakt ze opnieuw.
-BEGIN
-  FOR m IN (SELECT mview_name FROM user_mviews WHERE mview_name = 'MV_ACTIEVE_DIENST') LOOP
-    EXECUTE IMMEDIATE 'DROP MATERIALIZED VIEW ' || m.mview_name;
-  END LOOP;
-  FOR t IN (SELECT table_name FROM user_tables
-            WHERE table_name IN ('STORING_LOG', 'STORING', 'FAVORIETE_HALTE',
-                                 'GEBRUIKER', 'DOORTOCHT', 'RIT', 'HALTE',
-                                 'DIENSTREGELING_UITZONDERING', 'DIENSTREGELING',
-                                 'LIJN', 'VERVOERSTYPE')) LOOP
-    EXECUTE IMMEDIATE 'DROP TABLE ' || t.table_name || ' CASCADE CONSTRAINTS PURGE';
-  END LOOP;
-END;
-/
+--    Eerst alles weg, zodat je het script opnieuw kan draaien.
+--    * De materialized view uit 06 hangt van deze tabellen af, dus die
+--      gaat eerst weg. 06 maakt ze opnieuw.
+--    * CASCADE CONSTRAINTS ruimt de foreign keys mee op, dus de volgorde
+--      maakt niet uit. PURGE: meteen weg, niet eerst naar de prullenbak.
+--    * De allereerste keer bestaat er nog niets. Dan geeft elke DROP een
+--      foutmelding (ORA-12003 of ORA-00942). Dat is normaal: het script
+--      loopt gewoon verder.
+DROP MATERIALIZED VIEW mv_actieve_dienst;
+DROP TABLE storing                     CASCADE CONSTRAINTS PURGE;
+DROP TABLE favoriete_halte             CASCADE CONSTRAINTS PURGE;
+DROP TABLE gebruiker                   CASCADE CONSTRAINTS PURGE;
+DROP TABLE doortocht                   CASCADE CONSTRAINTS PURGE;
+DROP TABLE rit                         CASCADE CONSTRAINTS PURGE;
+DROP TABLE halte                       CASCADE CONSTRAINTS PURGE;
+DROP TABLE dienstregeling_uitzondering CASCADE CONSTRAINTS PURGE;
+DROP TABLE dienstregeling_dag          CASCADE CONSTRAINTS PURGE;
+DROP TABLE dienstregeling              CASCADE CONSTRAINTS PURGE;
+DROP TABLE lijn                        CASCADE CONSTRAINTS PURGE;
+DROP TABLE vervoerstype                CASCADE CONSTRAINTS PURGE;
 
 -- ---------------------------------------------------------------------
 -- Deel 1: tabellen die gevuld worden met GTFS-data
@@ -62,24 +63,35 @@ CREATE TABLE lijn (
   CONSTRAINT ck_lijn_tekstkleur   CHECK (REGEXP_LIKE(tekstkleur, '^[0-9A-Fa-f]{6}$'))
 );
 
--- 3. Dienstregeling: op welke weekdagen en in welke periode er gereden wordt
---    Per weekdag een 1 (rijdt) of 0 (rijdt niet).
---    De einddatum mag niet voor de startdatum liggen.
+-- 3. Dienstregeling: in welke periode een dienst rijdt
+--    Een dienst (service) is een groep ritten die op dezelfde dagen rijden,
+--    bv. "weekdagdienst". De einddatum mag niet voor de startdatum liggen.
 CREATE TABLE dienstregeling (
   service_id  VARCHAR2(10) CONSTRAINT pk_dienstregeling PRIMARY KEY,
-  maandag     NUMBER(1) NOT NULL CONSTRAINT ck_dr_maandag   CHECK (maandag   IN (0, 1)),
-  dinsdag     NUMBER(1) NOT NULL CONSTRAINT ck_dr_dinsdag   CHECK (dinsdag   IN (0, 1)),
-  woensdag    NUMBER(1) NOT NULL CONSTRAINT ck_dr_woensdag  CHECK (woensdag  IN (0, 1)),
-  donderdag   NUMBER(1) NOT NULL CONSTRAINT ck_dr_donderdag CHECK (donderdag IN (0, 1)),
-  vrijdag     NUMBER(1) NOT NULL CONSTRAINT ck_dr_vrijdag   CHECK (vrijdag   IN (0, 1)),
-  zaterdag    NUMBER(1) NOT NULL CONSTRAINT ck_dr_zaterdag  CHECK (zaterdag  IN (0, 1)),
-  zondag      NUMBER(1) NOT NULL CONSTRAINT ck_dr_zondag    CHECK (zondag    IN (0, 1)),
-  startdatum  DATE      NOT NULL,
-  einddatum   DATE      NOT NULL,
+  startdatum  DATE         NOT NULL,
+  einddatum   DATE         NOT NULL,
   CONSTRAINT ck_dr_periode CHECK (einddatum >= startdatum)
 );
 
--- 4. Uitzonderingen op de dienstregeling (bv. feestdagen)
+-- 4. Dienstregeling_dag: op welke weekdagen een dienst rijdt
+--    Eén rij per weekdag waarop er gereden wordt: 0 = maandag ... 6 = zondag.
+--    Een weekdagdienst heeft dus 5 rijen, een zondagsdienst 1.
+--    Waarom niet 7 kolommen maandag ... zondag met 0 of 1, zoals in GTFS?
+--    * Zeven kolommen van hetzelfde soort is een herhalende groep: dat is
+--      niet genormaliseerd.
+--    * Met een rij per dag kan 06_views.sql gewoon joinen op het nummer van
+--      de weekdag. Geen DECODE nodig om de juiste kolom te kiezen.
+--    Verdwijnt de dienstregeling, dan gaan haar dagen mee (ON DELETE CASCADE).
+CREATE TABLE dienstregeling_dag (
+  service_id  VARCHAR2(10),
+  weekdag     NUMBER(1),
+  CONSTRAINT pk_dienstregeling_dag PRIMARY KEY (service_id, weekdag),
+  CONSTRAINT fk_drd_dienstregeling FOREIGN KEY (service_id)
+    REFERENCES dienstregeling (service_id) ON DELETE CASCADE,
+  CONSTRAINT ck_drd_weekdag CHECK (weekdag BETWEEN 0 AND 6)
+);
+
+-- 5. Uitzonderingen op de dienstregeling (bv. feestdagen)
 --    Type 1 = extra dag, type 2 = geschrapte dag.
 --    Een uitzondering hoort altijd bij een dienstregeling. Verdwijnt die,
 --    dan gaan de uitzonderingen mee (ON DELETE CASCADE).
@@ -93,7 +105,7 @@ CREATE TABLE dienstregeling_uitzondering (
   CONSTRAINT ck_dru_type CHECK (uitzonderingstype IN (1, 2))
 );
 
--- 5. Halte: haltes, perrons en stations
+-- 6. Halte: haltes, perrons en stations
 --    * halte_id is tekst, anders verdwijnt de voorloopnul (0089 -> 89).
 --    * station_id verwijst naar een andere halte: een perron hoort bij
 --      een station, en dat station staat ook in deze tabel.
@@ -120,7 +132,7 @@ CREATE TABLE halte (
   CONSTRAINT ck_halte_fav     CHECK (aantal_favorieten >= 0)
 );
 
--- 6. Rit: één concrete rit van een lijn, in richting 0 of 1
+-- 7. Rit: één concrete rit van een lijn, in richting 0 of 1
 CREATE TABLE rit (
   rit_id      VARCHAR2(20)  CONSTRAINT pk_rit PRIMARY KEY,
   lijn_id     VARCHAR2(10)  CONSTRAINT nn_rit_lijn NOT NULL,
@@ -132,7 +144,7 @@ CREATE TABLE rit (
   CONSTRAINT ck_rit_richting       CHECK (richting IN (0, 1))
 );
 
--- 7. Doortocht: wanneer een rit aan een halte passeert
+-- 8. Doortocht: wanneer een rit aan een halte passeert
 --    De grootste tabel (ongeveer 1,56 miljoen rijen).
 --    Tijden staan in seconden sinds middernacht. GTFS kent tijden zoals
 --    27:58 (een nachtrit die nog bij de vorige dag hoort). Een DATE kan
@@ -170,7 +182,7 @@ CREATE TABLE doortocht (
 -- herstart). Geen probleem: een id moet uniek zijn, niet mooi op rij.
 -- ---------------------------------------------------------------------
 
--- 8. Gebruiker van de app
+-- 9. Gebruiker van de app
 --    E-mail is verplicht, uniek en moet op een e-mailadres lijken.
 CREATE TABLE gebruiker (
   gebruiker_id   NUMBER(10)    GENERATED ALWAYS AS IDENTITY
@@ -182,7 +194,7 @@ CREATE TABLE gebruiker (
   CONSTRAINT ck_gebruiker_email CHECK (email LIKE '_%@_%._%')
 );
 
--- 9. Favoriete haltes van een gebruiker
+-- 10. Favoriete haltes van een gebruiker
 --    Koppeltabel: een gebruiker heeft meerdere favorieten, een halte kan
 --    bij meerdere gebruikers favoriet zijn. Wordt een gebruiker verwijderd,
 --    dan gaan zijn favorieten mee (ON DELETE CASCADE).
@@ -198,7 +210,7 @@ CREATE TABLE favoriete_halte (
   CONSTRAINT fk_fav_halte FOREIGN KEY (halte_id) REFERENCES halte (halte_id)
 );
 
--- 10. Storing: een melding van een beheerder
+-- 11. Storing: een melding van een beheerder
 --     * Gaat over een lijn, een halte of allebei (minstens één van de twee).
 --     * Status is ACTIEF of OPGELOST.
 --     * Actief = nog geen eindtijd. Opgelost = wel een eindtijd, en die
@@ -222,7 +234,7 @@ CREATE TABLE storing (
 );
 
 -- ---------------------------------------------------------------------
--- 11. Beschrijvingen in de database zelf
+-- 12. Beschrijvingen in de database zelf
 --     Zo kan iemand anders later opzoeken wat een tabel of kolom betekent
 --     (via USER_TAB_COMMENTS en USER_COL_COMMENTS).
 -- ---------------------------------------------------------------------
@@ -230,7 +242,8 @@ COMMENT ON TABLE  lijn            IS 'Tram-, metro- en buslijnen van de MIVB (GT
 COMMENT ON TABLE  halte           IS 'Haltes, perrons en stations (GTFS stops + vertalingen)';
 COMMENT ON TABLE  rit             IS 'Een individuele rit van een lijn (GTFS trips)';
 COMMENT ON TABLE  doortocht       IS 'Tijdstip waarop een rit een halte passeert (GTFS stop_times)';
-COMMENT ON TABLE  dienstregeling  IS 'Op welke weekdagen en in welke periode ritten rijden (GTFS calendar)';
+COMMENT ON TABLE  dienstregeling  IS 'In welke periode een dienst rijdt (GTFS calendar)';
+COMMENT ON TABLE  dienstregeling_dag IS 'Op welke weekdagen een dienst rijdt, 0 = maandag (GTFS calendar, monday ... sunday)';
 COMMENT ON TABLE  dienstregeling_uitzondering IS 'Extra of geschrapte dagen (GTFS calendar_dates)';
 COMMENT ON TABLE  storing         IS 'Storingen ingevoerd door beheerders';
 COMMENT ON COLUMN doortocht.vertrek_sec IS 'Seconden sinds middernacht van de dienstdag; kan groter zijn dan 86400';

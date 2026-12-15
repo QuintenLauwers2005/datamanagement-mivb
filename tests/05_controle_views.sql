@@ -93,6 +93,11 @@ ROLLBACK;
 --     weekdagdienst = rijdt op maandag, niet op zondag
 --     zondagsdienst = rijdt op zondag, niet op maandag
 --     ander         = al de rest
+--   Hoe weten we of een dienst op maandag rijdt? We tellen of er in
+--   dienstregeling_dag een rij is met weekdag 0 (maandag) of 6 (zondag).
+--   Dat geeft 1 of 0: een dag kan maar één keer per dienst voorkomen
+--   (primaire sleutel). Diensten die enkel via uitzonderingen rijden,
+--   hebben geen rijen in dienstregeling_dag en worden dus "ander".
 --   De verwachte aantallen komen uit de GTFS-bestanden (calendar.txt en
 --   calendar_dates.txt). Kijk ze na met een run.
 -- ---------------------------------------------------------------------
@@ -100,12 +105,20 @@ ROLLBACK;
 -- 9. Wat staat er in de uitzonderingen voor 06/04?
 --    Welke diensten worden geschrapt (type 2) en welke komen erbij (type 1)?
 --    Verwacht: type 1 = 69 zondagsdiensten, type 2 = 99 weekdagdiensten.
-WITH soort AS (
+WITH dagen AS (
+  SELECT dr.service_id,
+         (SELECT COUNT(*) FROM dienstregeling_dag dd
+          WHERE  dd.service_id = dr.service_id AND dd.weekdag = 0) AS maandag,
+         (SELECT COUNT(*) FROM dienstregeling_dag dd
+          WHERE  dd.service_id = dr.service_id AND dd.weekdag = 6) AS zondag
+  FROM   dienstregeling dr
+),
+soort AS (
   SELECT service_id,
          CASE WHEN maandag = 1 AND zondag = 0 THEN 'weekdagdienst'
               WHEN zondag = 1 AND maandag = 0 THEN 'zondagsdienst'
               ELSE 'ander' END AS soort
-  FROM   dienstregeling
+  FROM   dagen
 )
 SELECT u.uitzonderingstype, s.soort, COUNT(*) AS aantal
 FROM   dienstregeling_uitzondering u
@@ -127,12 +140,20 @@ ORDER  BY 1, 2;
 --     geldig. Maar calendar_dates schrapt er op een gewone maandag al 24
 --     (bv. op 30/03). Op 06/04 worden ze alle 99 geschrapt. Voor die 24
 --     maakt dat dus geen verschil met een gewone maandag.
-WITH soort AS (
+WITH dagen AS (
+  SELECT dr.service_id,
+         (SELECT COUNT(*) FROM dienstregeling_dag dd
+          WHERE  dd.service_id = dr.service_id AND dd.weekdag = 0) AS maandag,
+         (SELECT COUNT(*) FROM dienstregeling_dag dd
+          WHERE  dd.service_id = dr.service_id AND dd.weekdag = 6) AS zondag
+  FROM   dienstregeling dr
+),
+soort AS (
   SELECT service_id,
          CASE WHEN maandag = 1 AND zondag = 0 THEN 'weekdagdienst'
               WHEN zondag = 1 AND maandag = 0 THEN 'zondagsdienst'
               ELSE 'ander' END AS soort
-  FROM   dienstregeling
+  FROM   dagen
 )
 SELECT a.datum, s.soort, COUNT(*) AS aantal
 FROM   v_actieve_dienst a
