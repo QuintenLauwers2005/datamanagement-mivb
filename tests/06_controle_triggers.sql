@@ -1,16 +1,15 @@
 -- =====================================================================
 -- 06_controle_triggers.sql
--- Uit te voeren als MIVB na 07_triggers.sql, als script (F5)
+-- Uitvoeren als: MIVB, na 07_triggers.sql, als script (F5)
 --
--- Hier testen we de twee triggers:
---   A. trg_storing_eindtijd: vult de eindtijd zichzelf in als een
---      storing opgelost wordt, en maakt ze leeg bij heropenen?
---   B. trg_favoriet_teller: klopt halte.aantal_favorieten na elke
---      toegevoegde of verwijderde favoriet?
--- Op het einde draaien we alles terug (ROLLBACK).
---
--- De verwachte aantallen bij B gaan ervan uit dat halte 0089 nog bij
--- niemand favoriet was (zo is het na 02 en 04).
+-- Wat:    test de twee triggers uit 07:
+--           A. trg_storing_eindtijd: eindtijd ingevuld bij OPGELOST,
+--              weer leeg bij heropenen?
+--           B. trg_favoriet_teller: klopt halte.aantal_favorieten na elke
+--              toegevoegde of verwijderde favoriet?
+-- Let op: query 7 MOET een fout geven. Op het einde wordt alles
+--         teruggedraaid (ROLLBACK). De verwachte aantallen bij B gaan
+--         ervan uit dat halte 0089 nog bij niemand favoriet is.
 -- =====================================================================
 
 -- 1. Welke triggers bestaan er?
@@ -29,9 +28,10 @@ INSERT INTO storing (lijn_id, omschrijving)  VALUES ('1',    'Test A: metro 1 on
 INSERT INTO storing (halte_id, omschrijving) VALUES ('0089', 'Test B: lift buiten dienst');
 
 -- 3. Storing A oplossen, ZONDER eindtijd mee te geven
---    De BEFORE-trigger vult de eindtijd zelf in. Zonder die trigger zou
---    de regel ck_storing_eind deze UPDATE weigeren.
+--    De BEFORE-trigger vult de eindtijd zelf in. Zonder trigger zou
+--    ck_storing_eind deze UPDATE weigeren.
 --    Verwacht: A heeft een eindtijd, B niet.
+--    TO_CHAR(tijd, 'HH24:MI:SS') toont enkel het uur.
 UPDATE storing SET status = 'OPGELOST' WHERE omschrijving LIKE 'Test A%';
 
 SELECT storing_id, omschrijving, status,
@@ -52,8 +52,8 @@ WHERE  omschrijving LIKE 'Test A%';
 
 -- =====================================================================
 -- B. Teller van favorieten
---    Na elke stap zetten we de teller naast een echte telling in
---    favoriete_halte. Die twee moeten altijd gelijk zijn.
+--    Na elke stap: de teller (halte.aantal_favorieten) naast een echte
+--    telling met COUNT(*) in favoriete_halte. Die moeten altijd gelijk zijn.
 -- =====================================================================
 
 -- 5. Startpunt
@@ -63,9 +63,9 @@ SELECT h.halte_id, h.naam_fr, h.aantal_favorieten AS teller,
 FROM   halte h
 WHERE  h.halte_id = '0089';
 
--- 6. Twee testgebruikers die allebei 0089 als favoriet bewaren,
---    met ÉÉN opdracht die twee rijen toevoegt.
---    Omdat het een rij-trigger is, loopt hij twee keer.
+-- 6. Twee testgebruikers bewaren allebei 0089 als favoriet, met ÉÉN
+--    INSERT ... SELECT die twee rijen toevoegt.
+--    Rij-trigger (FOR EACH ROW): hij loopt twee keer.
 --    Verwacht: teller = 2.
 INSERT INTO gebruiker (email, naam) VALUES ('fan1@test.be', 'Fan 1');
 INSERT INTO gebruiker (email, naam) VALUES ('fan2@test.be', 'Fan 2');
@@ -78,12 +78,10 @@ SELECT h.halte_id, h.aantal_favorieten AS teller,
 FROM   halte h
 WHERE  h.halte_id = '0089';
 
--- 7. Fan 1 dezelfde favoriet nog eens laten bewaren
---    Dit MOET mislukken (dubbele primaire sleutel), en de teller mag dan
---    NIET mee veranderen: de hele opdracht wordt teruggedraaid, ook wat
---    de trigger deed.
---    Verwachte fout: ORA-00001: unique constraint (MIVB.PK_FAVORIETE_HALTE) violated
---    Verwacht daarna: teller = 2.
+-- 7. Fan 1 bewaart dezelfde favoriet nog eens -> MOET mislukken (dubbele PK)
+--    Verwacht: ORA-00001: unique constraint (MIVB.PK_FAVORIETE_HALTE) violated
+--    Daarna nog altijd teller = 2: een mislukte opdracht wordt volledig
+--    teruggedraaid, ook wat de trigger deed.
 INSERT INTO favoriete_halte (gebruiker_id, halte_id)
 SELECT gebruiker_id, '0089' FROM gebruiker WHERE email = 'fan1@test.be';
 
@@ -104,9 +102,8 @@ FROM   halte h
 WHERE  h.halte_id = '0089';
 
 -- 9. Fan 2 wordt helemaal verwijderd (recht om vergeten te worden)
---    Zijn favorieten verdwijnen via ON DELETE CASCADE. Ook dan loopt de
---    trigger.
---    Verwacht: teller = 0.
+--    Zijn favorieten verdwijnen via ON DELETE CASCADE, en ook dan loopt
+--    de trigger. Verwacht: teller = 0.
 DELETE FROM gebruiker WHERE email = 'fan2@test.be';
 
 SELECT h.halte_id, h.aantal_favorieten AS teller,
@@ -115,8 +112,8 @@ FROM   halte h
 WHERE  h.halte_id = '0089';
 
 -- 10. Alles terugdraaien
---     De teststoringen, testgebruikers en favorieten verdwijnen, en de
---     teller staat terug op het startpunt van stap 5.
+--     Teststoringen, testgebruikers en favorieten verdwijnen.
+--     Verwacht: teller terug op 0, zoals in stap 5.
 ROLLBACK;
 
 SELECT halte_id, aantal_favorieten AS teller_na_rollback

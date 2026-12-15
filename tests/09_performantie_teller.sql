@@ -1,33 +1,26 @@
 -- =====================================================================
 -- 09_performantie_teller.sql
--- Uit te voeren als MIVB, NA 07_triggers.sql, als script (F5)
--- Duurt een paar minuten (vooral het inladen van de dummydata).
+-- Uitvoeren als: MIVB, na 07_triggers.sql, als script (F5)
+-- Duurt:         een paar minuten (vooral de dummydata inladen)
 --
--- Brengt de teller halte.aantal_favorieten echt iets op? Met een lege
--- favoriete_halte valt er niets te meten, dus maken we eerst dummydata:
--- 20.000 testgebruikers met elk ongeveer 20 favorieten (± 400.000 rijen).
--- Sommige haltes zijn veel populairder dan andere, zoals in het echt.
--- De dummydata hangt af van de ids, dus het aantal favorieten kan per
--- uitvoering een klein beetje verschillen (bv. 470.352 of 470.362).
---
--- Daarna meten we twee dingen:
---   1. De prijs: hoe lang duurt het inladen van de favorieten zonder en
---      met de trigger? (Net als een index is een trigger niet gratis.)
---   2. De winst: de 10 populairste haltes opvragen
---      A. door te tellen in favoriete_halte (COUNT(*) ... GROUP BY)
---      B. door gewoon halte.aantal_favorieten te lezen
---      Telkens met EXPLAIN PLAN en een tijdsmeting, zoals in test 04.
---
--- Op het einde verdwijnen alle dummygebruikers en hun favorieten weer,
--- en staat de teller terug juist.
+-- Vraag:  brengt de teller halte.aantal_favorieten iets op, tegenover
+--         gewoon tellen met COUNT(*)?
+-- Hoe:    eerst dummydata: 20.000 testgebruikers met ± 470.000 favorieten
+--         (het precieze aantal verschilt een beetje per run). Dan meten:
+--           1. De prijs: favorieten inladen zonder en met de trigger.
+--           2. De winst: de 10 populairste haltes opvragen
+--              A. door te tellen (COUNT(*) ... GROUP BY)
+--              B. door halte.aantal_favorieten te lezen
+-- Gemeten: lezen ± 100 keer sneller, inladen 1,3 à 3 keer trager.
+-- Op het einde verdwijnt alle dummydata en klopt de teller weer.
 -- =====================================================================
 
 SET SERVEROUTPUT ON
 
 -- ---------------------------------------------------------------------
 -- 0. Opruimen van een vorige keer (als het script halverwege stopte)
---    De trigger zetten we even uit: zonder trigger gaat het wissen veel
---    sneller. Daarna zetten we de teller in één keer weer juist.
+--    ALTER TRIGGER ... DISABLE: trigger even uit, zo gaat het wissen veel
+--    sneller. Daarna de teller in één keer gelijkzetten met COUNT(*).
 -- ---------------------------------------------------------------------
 ALTER TRIGGER trg_favoriet_teller DISABLE;
 DELETE FROM gebruiker WHERE email LIKE 'dummy%@test.be';
@@ -38,8 +31,9 @@ COMMIT;
 
 -- ---------------------------------------------------------------------
 -- 1. 20.000 dummygebruikers
---    CONNECT BY LEVEL maakt 20.000 rijen; het id vult de identity-kolom
---    zelf in.
+--    CONNECT BY LEVEL <= 20000 maakt 20.000 rijen, LEVEL = 1, 2, 3 ...
+--    'dummy' || LEVEL || '@test.be' plakt er een uniek e-mailadres van.
+--    Het id vult de identity-kolom zelf in.
 -- ---------------------------------------------------------------------
 INSERT INTO gebruiker (email, naam)
 SELECT 'dummy' || LEVEL || '@test.be', 'Dummy ' || LEVEL
@@ -48,15 +42,17 @@ CONNECT BY LEVEL <= 20000;
 COMMIT;
 
 -- ---------------------------------------------------------------------
--- Hulpprocedure: de dummyfavorieten toevoegen en meten hoe lang dat duurt
---   * Elke dummygebruiker kiest 25 keer een halte (perrons, locatietype 0).
---   * ORA_HASH geeft een "willekeurig" getal op basis van het id. De ids
---     zijn bij elke uitvoering anders (de identity telt door), dus de data
---     verschilt een klein beetje, maar het beeld blijft hetzelfde.
---   * POWER(..., 3) duwt de keuzes naar de eerste haltes: die worden
---     populair, de rest minder. Zo lijkt het op echt gebruik.
---   * DISTINCT: kiest iemand twee keer dezelfde halte, dan telt dat maar
---     één keer (anders zou de primaire sleutel klagen).
+-- Hulpprocedure: dummyfavorieten toevoegen en meten hoe lang dat duurt
+--   * h:     alle perrons (locatietype 0), genummerd 1, 2, 3 ... (ROW_NUMBER).
+--   * keuze: elke dummygebruiker x 25 pogingen (CROSS JOIN met 25 rijen).
+--            Per poging een "willekeurig" haltenummer:
+--            - ORA_HASH(tekst, 999999) maakt van een tekst een getal tot
+--              999999. / 1000000 maakt er een getal tussen 0 en 1 van.
+--            - POWER(..., 3) duwt de keuzes naar de eerste haltes: die
+--              worden populair, de rest minder, zoals in het echt.
+--            - x het aantal haltes, + 1 = een haltenummer.
+--   * DISTINCT: twee keer dezelfde halte telt maar één keer (anders weigert de PK).
+--   * SQL%ROWCOUNT = hoeveel rijen de INSERT toevoegde.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE voeg_dummyfavorieten_toe (p_situatie IN VARCHAR2) IS
   v_start PLS_INTEGER;
@@ -84,9 +80,9 @@ END;
 
 -- ---------------------------------------------------------------------
 -- 2. De prijs van de trigger
---    Eerst zonder trigger (en daarna terugdraaien), dan met trigger.
---    Met trigger moet Oracle per favoriet ook nog een halte aanpassen,
---    dus verwachten we dat het trager is.
+--    Eerst zonder trigger (en terugdraaien met ROLLBACK), dan met trigger.
+--    Met trigger doet Oracle per favoriet ook nog een UPDATE op halte,
+--    dus verwacht: trager (gemeten 1,3 à 3 keer).
 -- ---------------------------------------------------------------------
 ALTER TRIGGER trg_favoriet_teller DISABLE;
 EXEC voeg_dummyfavorieten_toe('Inladen ZONDER trigger')
@@ -96,14 +92,14 @@ ALTER TRIGGER trg_favoriet_teller ENABLE;
 EXEC voeg_dummyfavorieten_toe('Inladen MET trigger   ')
 COMMIT;
 
--- Klopt de teller na 400.000 favorieten nog overal?
+-- Klopt de teller nog overal? (teller <> echte COUNT)
 -- Verwacht: haltes_fout = 0.
 SELECT COUNT(*) AS haltes_fout
 FROM   halte h
 WHERE  h.aantal_favorieten <> (SELECT COUNT(*) FROM favoriete_halte f WHERE f.halte_id = h.halte_id);
 
--- Statistieken bijwerken, anders weet Oracle niet dat er nu zoveel
--- favorieten zijn en klopt het plan niet.
+-- Statistieken bijwerken: anders weet Oracle niet dat er nu zoveel
+-- favorieten zijn, en klopt het plan niet.
 BEGIN
   DBMS_STATS.GATHER_TABLE_STATS(USER, 'FAVORIETE_HALTE');
   DBMS_STATS.GATHER_TABLE_STATS(USER, 'HALTE');
@@ -128,9 +124,8 @@ FETCH FIRST 10 ROWS ONLY;
 
 -- ---------------------------------------------------------------------
 -- Hulpprocedure voor de tijdsmeting (zelfde aanpak als test 04)
---   * Stelt de vraag 50 keer, en doet dat twee rondes. Enkel de tweede
---     ronde telt: dan zit alles in het geheugen.
---   * p_manier begint met A (tellen) of B (teller lezen).
+--   * De top 10 50 keer opvragen, in twee rondes; enkel de tweede telt.
+--   * p_manier LIKE 'A%': tellen; anders (B): de teller lezen.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE meet_populair (p_manier IN VARCHAR2) IS
   v_start PLS_INTEGER;
@@ -171,8 +166,8 @@ END;
 
 -- =====================================================================
 -- A. Tellen in favoriete_halte
---    Verwacht: Oracle leest alle ± 400.000 favorieten (FULL SCAN op de
---    tabel of een index), telt per halte (HASH GROUP BY) en sorteert.
+--    Verwacht: Oracle leest alle ± 470.000 favorieten (FULL SCAN),
+--    telt per halte (HASH GROUP BY) en sorteert. Gemeten: 1,0 à 1,6 s.
 -- =====================================================================
 EXPLAIN PLAN FOR
 SELECT h.halte_id, h.naam_fr, COUNT(*) AS aantal
@@ -188,8 +183,8 @@ EXEC meet_populair('A. Tellen (COUNT + GROUP BY)      ')
 
 -- =====================================================================
 -- B. De teller lezen
---    Verwacht: enkel de tabel halte (een paar duizend rijen), geen
---    GROUP BY. Hoe meer favorieten, hoe groter het verschil met A,
+--    Verwacht: enkel de tabel halte lezen (2.752 rijen), geen GROUP BY.
+--    Gemeten: 0,00 à 0,01 s. Hoe meer favorieten, hoe groter het verschil,
 --    want B hangt enkel af van het aantal haltes.
 -- =====================================================================
 EXPLAIN PLAN FOR
@@ -205,8 +200,8 @@ EXEC meet_populair('B. Teller lezen (aantal_favorieten)')
 -- ---------------------------------------------------------------------
 -- 4. Opruimen
 --    Dummygebruikers weg (hun favorieten gaan mee via ON DELETE CASCADE),
---    met de trigger even uit, en daarna de teller weer gelijkzetten.
---    De echte favorieten (als die er zijn) blijven gewoon staan.
+--    met de trigger even uit, daarna de teller weer gelijkzetten.
+--    Echte favorieten (als die er zijn) blijven staan.
 -- ---------------------------------------------------------------------
 ALTER TRIGGER trg_favoriet_teller DISABLE;
 DELETE FROM gebruiker WHERE email LIKE 'dummy%@test.be';

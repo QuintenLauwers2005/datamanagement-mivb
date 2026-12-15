@@ -1,28 +1,21 @@
 -- =====================================================================
 -- 10_performantie_mv.sql
--- Uit te voeren als MIVB, NA 06_views.sql, als script (F5)
+-- Uitvoeren als: MIVB, na 06_views.sql, als script (F5)
 --
--- Brengt de materialized view mv_actieve_dienst iets op?
--- Het probleem van vroeger: v_actieve_dienst was een gewone view. De
--- weekdagen stonden toen nog in 7 kolommen (maandag ... zondag) en een
--- DECODE koos de juiste kolom. Oracle schatte daardoor 3 of 13 diensten
--- op een dag terwijl het er 75 zijn, en koos een slecht plan (zie
--- docs/ontwerpkeuzes.md, D5).
---
--- Nu staan de weekdagen in dienstregeling_dag en is de DECODE weg. Is de
--- materialized view dan nog nodig? Dat meten we hier.
---
--- We bootsen een gewone view na met twee tijdelijke views (_oud), net
--- zoals test 04 de indexen even weghaalt. Die rekenen precies hetzelfde
--- uit als de materialized view, maar opnieuw bij elke vraag. Dan
--- vergelijken we:
---   1. Kan de materialized view FAST ververst worden? (EXPLAIN_MVIEW)
---   2. Geven oud en nieuw hetzelfde resultaat?
---   3. De schatting: hoeveel diensten verwacht Oracle op 18/03?
---   4. Het plan van de kernquery: wordt de kernindex gebruikt?
---   5. De tijd voor 50 haltes (zelfde meetlus als test 04)
---   6. De prijs: opslag, en wat er gebeurt als je vergeet te verversen
---
+-- Vraag:  brengt de materialized view mv_actieve_dienst iets op, tegenover
+--         een gewone view die alles bij elke vraag opnieuw uitrekent?
+-- Achtergrond: in de eerste versie (weekdagen in 7 kolommen, gekozen met
+--         een DECODE) schatte Oracle 3 of 13 diensten in plaats van 75 en
+--         koos hij een slecht plan (docs/ontwerpkeuzes.md, D5). Nu staan de
+--         weekdagen in dienstregeling_dag. Is de MV dan nog nodig?
+-- Hoe:    twee tijdelijke views (_oud) met dezelfde query als de MV, maar
+--         als gewone view. Dan vergelijken we:
+--           1. kan de MV FAST ververst worden?
+--           2. hetzelfde resultaat?
+--           3. de schatting: hoeveel diensten verwacht Oracle op 18/03?
+--           4. het plan van de kernquery: kernindex en STOPKEY?
+--           5. de tijd voor 50 haltes
+--           6. de prijs: opslag, en vergeten te verversen
 -- Op het einde verdwijnen de tijdelijke views weer.
 -- =====================================================================
 
@@ -32,9 +25,8 @@ SET SERVEROUTPUT ON
 -- 0. Hoe staat de materialized view erbij?
 --    Verwacht: refresh_method COMPLETE, refresh_mode DEMAND,
 --    compile_state VALID.
---    staleness = UNKNOWN: voor deze materialized view kan Oracle niet
---    bijhouden of ze verouderd is (zie ook deel 6b). Je kan dus niet op
---    deze kolom vertrouwen om te weten of je moet verversen.
+--    staleness = UNKNOWN: Oracle houdt voor deze MV niet bij of ze
+--    verouderd is (zie deel 6b). Daar kan je dus niet op vertrouwen.
 -- ---------------------------------------------------------------------
 SELECT mview_name, refresh_method, refresh_mode, build_mode,
        TO_CHAR(last_refresh_date, 'DD/MM HH24:MI') AS laatst_ververst,
@@ -43,13 +35,11 @@ FROM   user_mviews;
 
 -- ---------------------------------------------------------------------
 -- 1. Kan een FAST refresh (enkel de wijzigingen bijwerken)?
---    DBMS_MVIEW.EXPLAIN_MVIEW zegt per manier van verversen of het kan
---    (T = ja, F = nee) en waarom niet.
---    Resultaat: REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F.
---    De reden die Oracle geeft is vaag ("has escaped analysis"); de
---    documentatie is duidelijker: fast refresh kan niet met CONNECT BY
---    en niet met NOT EXISTS (Data Warehousing Guide, General Restrictions
---    on Fast Refresh). Onze query bevat beide, en ook UNION.
+--    DBMS_MVIEW.EXPLAIN_MVIEW vult een lijst (v_msg) met per mogelijkheid
+--    T (kan) of F (kan niet). De lus toont enkel de REFRESH-regels.
+--    Verwacht: REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F.
+--    Waarom: fast refresh kan niet met CONNECT BY en NOT EXISTS (Data
+--    Warehousing Guide); Oracle zelf zegt enkel "has escaped analysis".
 -- ---------------------------------------------------------------------
 DECLARE
   v_msg SYS.ExplainMVArrayType;
@@ -65,11 +55,10 @@ END;
 /
 
 -- ---------------------------------------------------------------------
--- De oude situatie nabootsen (tijdelijk)
---   v_actieve_dienst_oud = dezelfde query als mv_actieve_dienst, maar als
---                          gewone view (rekent alles opnieuw uit bij
---                          elke vraag)
---   v_vertrekken_oud     = v_vertrekken zoals vroeger, op die oude view
+-- Tijdelijke gewone views om mee te vergelijken
+--   v_actieve_dienst_oud = dezelfde query als mv_actieve_dienst (zie 06),
+--                          maar opnieuw uitgerekend bij elke vraag
+--   v_vertrekken_oud     = v_vertrekken, maar op die gewone view
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_actieve_dienst_oud AS
 WITH periode AS (
@@ -111,8 +100,9 @@ WHERE  EXISTS (SELECT 1 FROM doortocht d2
 
 -- ---------------------------------------------------------------------
 -- 2. Hetzelfde resultaat?
---    a. Alle (datum, dienst)-paren: wat in het ene zit en niet in het
---       andere. Verwacht: 0 en 0, en twee keer hetzelfde totaal.
+--    a. Alle (datum, dienst)-paren vergelijken.
+--       A MINUS B = de rijen die in A zitten maar niet in B.
+--       Verwacht: 0 en 0, en twee keer hetzelfde totaal (2.117).
 -- ---------------------------------------------------------------------
 SELECT (SELECT COUNT(*) FROM (SELECT datum, service_id FROM v_actieve_dienst_oud
                               MINUS
@@ -125,7 +115,7 @@ SELECT (SELECT COUNT(*) FROM (SELECT datum, service_id FROM v_actieve_dienst_oud
 FROM   dual;
 
 --    b. De vertrekken aan Montgomery op 18/03 vanaf 8:00.
---       Verwacht: twee keer hetzelfde aantal.
+--       Verwacht: twee keer hetzelfde aantal (231).
 SELECT (SELECT COUNT(*) FROM v_vertrekken_oud
         WHERE dienstdag = DATE '2026-03-18' AND halte_id = '0089' AND vertrek_sec >= 8 * 3600) AS oud,
        (SELECT COUNT(*) FROM v_vertrekken

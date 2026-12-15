@@ -1,21 +1,14 @@
 -- =====================================================================
 -- 07_controle_security.sql
+-- Uitvoeren in:  SQL*Plus, in een terminal vanuit de projectmap:
+--                    sqlplus /nolog "@tests/07_controle_security.sql"
+--                Niet met F5 in VS Code: daar wordt de vraag naar het
+--                wachtwoord geannuleerd, en test deel 5 niets.
 --
--- Hier testen we de rechten uit 09_grants.sql. Het script logt
--- achtereenvolgens in als elke demogebruiker (met CONNECT) en probeert
--- dingen die wel en niet mogen.
---
--- Hoe uitvoeren? In SQL*Plus, in een PowerShell-terminal vanuit de
--- projectmap (in VS Code: Terminal -> New Terminal):
---         sqlplus /nolog "@tests/07_controle_security.sql"
---
--- Bij de eerste CONNECT vraagt het script één keer het wachtwoord van
--- MIVB. De uitvoer komt ook in load\logs\security_test.txt.
---
--- Niet met F5 in VS Code: daar wordt de vraag naar het wachtwoord
--- geannuleerd ("Substitution cancelled"). Het script blijft dan ingelogd
--- als de vorige gebruiker, en deel 5 (REVOKE en GRANT) test niets.
---
+-- Wat:    test de rechten uit 09. Het script logt na elkaar in als elke
+--         demogebruiker (CONNECT) en probeert wat wel en niet mag.
+--         Het vraagt één keer het wachtwoord van MIVB.
+--         De uitvoer komt ook in load\logs\security_test.txt.
 -- Bij elke stap toont PROMPT wat je moet zien:
 --   OK         -> moet lukken
 --   ORA-00942  -> geen enkel recht: Oracle doet alsof het object niet bestaat
@@ -24,10 +17,9 @@
 -- =====================================================================
 
 -- Instellingen voor een leesbare uitvoer
--- * ECHO en FEEDBACK: toon elke opdracht en hoeveel rijen ze raakte.
--- * VERIFY OFF: toon niet hoe &variabelen ingevuld worden (dus ook het
---   wachtwoord niet).
--- * COLUMN ... FORMAT: maakt kolommen smaller, zodat alles op één lijn past.
+-- * ECHO / FEEDBACK ON: toon elke opdracht en hoeveel rijen ze raakte.
+-- * VERIFY OFF: toon niet hoe &variabelen ingevuld worden (het wachtwoord).
+-- * COLUMN ... FORMAT A12: kolom 12 tekens breed, zodat alles op één lijn past.
 SET ECHO ON
 SET FEEDBACK ON
 SET VERIFY OFF
@@ -47,11 +39,9 @@ COLUMN naam_fr         FORMAT A30
 SPOOL load/logs/security_test.txt
 
 -- Wachtwoord en databank
--- * Geen ACCEPT gebruikt: in VS Code vraagt dat niets en blijft het
---   wachtwoord leeg.
--- * Met && vraagt het script het wachtwoord de eerste keer en onthoudt
---   het daarna.
--- * db is het adres van de databank.
+-- * &&mivb_pw: vraagt het wachtwoord de eerste keer en onthoudt het
+--   (UNDEFINE wist een oude waarde).
+-- * db = het adres van de databank (host:poort/service).
 UNDEFINE mivb_pw
 DEFINE db = "localhost:1521/XEPDB1"
 

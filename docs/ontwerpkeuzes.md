@@ -153,7 +153,7 @@ De metingen in dit document zijn gedaan met de vorige versie. De meting van de m
   - halte_id eerst, omdat daarop met `=` gezocht wordt; vertrek_sec tweede, omdat daarop een bereik (`>=`) en de sortering slaan. Binnen één halte staan de tijden dan al gesorteerd in de index, zodat Oracle kan stoppen na 10 rijen zonder aparte SORT-stap.
   - Omgekeerde volgorde (vertrek_sec, halte_id) werkt veel slechter: binnen eenzelfde tijdstip staan alle haltes door elkaar.
   - Dient tegelijk als index op de foreign key `fk_doortocht_halte`, omdat halte_id de eerste kolom is.
-- **Indexen op foreign keys:** Oracle maakt ze niet automatisch. Zonder index is een join op die kolom een full table scan, en bij een DELETE of UPDATE van de ouderrij vergrendelt Oracle de volledige kindtabel. Geen extra index waar de FK al de eerste kolom van een PK is (doortocht.rit_id, favoriete_halte.gebruiker_id, dienstregeling_uitzondering.service_id).
+- **Indexen op foreign keys:** Oracle maakt ze niet automatisch. Zonder index is een join op die kolom een full table scan, en bij een DELETE of UPDATE van de ouderrij vergrendelt Oracle de volledige kindtabel. Geen extra index waar de FK al de eerste kolom van een PK is (doortocht.rit_id, favoriete_halte.gebruiker_id, dienstregeling_uitzondering.service_id, dienstregeling_dag.service_id).
 - **Bewust geen index** op haltenamen (2.752 rijen: een full scan is al snel), op vertrek_sec alleen, en op kolommen met weinig verschillende waarden (richting, status).
 - **Prijs van een index:** extra opslag en tragere schrijfoperaties, omdat elke INSERT/UPDATE/DELETE ook de index moet bijwerken. Daarom enkel indexen die een concrete query uit de use case ondersteunen.
 
@@ -234,10 +234,10 @@ Oracle kan uit de statistieken niet afleiden hoeveel diensten er op een bepaalde
 
 **Het ontwerp.**
 - **Materialized view:** `mv_actieve_dienst` bewaart het resultaat (2.117 rijen: ±28 dagen × ±75 diensten) in een echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij bij een vraag niets meer uit te rekenen. `v_actieve_dienst` blijft bestaan als dunne view erop, zodat de rechten van de analist en test 05 blijven werken. `v_vertrekken` en `v_ritten_per_lijn_per_uur` lezen rechtstreeks uit de materialized view.
-- **REFRESH ON DEMAND, niet ON COMMIT:** de dienstregeling verandert alleen bij een import. ON COMMIT zou na elke commit op de basistabellen verversen, wat buiten de import nooit nodig is. Daarom ververst `04_transformatie.sql` de materialized view zelf, na het inladen en vóór het verzamelen van de statistieken (stap 6c).
+- **REFRESH ON DEMAND, niet ON COMMIT:** de dienstregeling verandert alleen bij een import. ON COMMIT zou na elke commit op de basistabellen verversen, wat buiten de import nooit nodig is. Daarom ververst `04_transformatie.sql` de materialized view zelf, na het inladen en vóór het verzamelen van de statistieken (stap 7b).
 - **REFRESH COMPLETE, niet FAST:** volgens `DBMS_MVIEW.EXPLAIN_MVIEW` kan alleen COMPLETE (REFRESH_COMPLETE = T, alle REFRESH_FAST_... = F). De reden die Oracle geeft is vaag ("the reason why the capability is disabled has escaped analysis"). De documentatie (Data Warehousing Guide, General Restrictions on Fast Refresh) is wel duidelijk: een materialized view met fast refresh "cannot contain a [START WITH ...] CONNECT BY clause" en "cannot contain nested queries that have ANY, ALL, or NOT EXISTS". Onze query bevat beide. Daarnaast gebruikt ze UNION; de documentatie beschrijft fast refresh enkel voor UNION ALL. Dat is geen probleem: alles opnieuw uitrekenen duurde 0,14 à 0,24 s.
 - **Unieke index op (datum, service_id):** die bewaakt dat elke dienst maar één keer per dag voorkomt. De app zoekt altijd op één datum, en het plan gebruikt de index (INDEX UNIQUE SCAN op UK_MV_ACTIEVE_DIENST).
-- **Statistieken:** 06 verzamelt ze meteen na het aanmaken, en 04 doet het na het verversen (stap 7). Precies daardoor klopt de schatting: 76 verwacht tegenover 75 echt.
+- **Statistieken:** 06 verzamelt ze meteen na het aanmaken, en 04 doet het na het verversen (stap 7c). Precies daardoor klopt de schatting: 76 verwacht tegenover 75 echt.
 - **Rechten:** MIVB had het systeemrecht CREATE MATERIALIZED VIEW niet. Dat geeft SYSTEM in `00_users_en_rollen.sql`, want MIVB heeft geen admin-rechten en kan zichzelf geen recht geven. De andere gebruikers hebben geen rechten op de materialized view nodig: ze lezen via de views van MIVB.
 - **Waarom geen gewone tabel die 04 vult?** Dat zou even snel zijn, maar dan staat de logica (weekpatroon en uitzonderingen) als INSERT ... SELECT in het importscript, los van de rest. Een materialized view houdt de definitie en het resultaat samen, Oracle kent de afhankelijkheid van de basistabellen, en verversen is één aanroep (`DBMS_MVIEW.REFRESH`).
 - **Sinds de vereenvoudiging** staat de `DECODE` er niet meer in: de query joint op `dienstregeling_dag`. De materialized view blijft: het resultaat staat klaar en heeft echte statistieken. Of een gewone view zonder `DECODE` nu ook goed geschat wordt, meet test 10 (zie hieronder).
@@ -274,7 +274,7 @@ De test is twee keer uitgevoerd: een eerste keer op de bestaande databank, en ee
 | Na `DBMS_MVIEW.REFRESH` | 74 | 74 |
 | Teruggezet en ververst | 75 | 75 |
 
-- **Oracle waarschuwt niet:** `USER_MVIEWS.STALENESS` bleef de hele tijd UNKNOWN, ook toen de materialized view aantoonbaar verouderd was. Voor zo'n complexe materialized view houdt Oracle dat niet bij. Verversen moet dus vast in het importscript zitten (04, stap 6c), en wie de dienstregeling op een andere manier aanpast, moet zelf `DBMS_MVIEW.REFRESH` uitvoeren (staat in de README).
+- **Oracle waarschuwt niet:** `USER_MVIEWS.STALENESS` bleef de hele tijd UNKNOWN, ook toen de materialized view aantoonbaar verouderd was. Voor zo'n complexe materialized view houdt Oracle dat niet bij. Verversen moet dus vast in het importscript zitten (04, stap 7b), en wie de dienstregeling op een andere manier aanpast, moet zelf `DBMS_MVIEW.REFRESH` uitvoeren (staat in de README).
 
 ## Triggers (sql/07_triggers.sql)
 

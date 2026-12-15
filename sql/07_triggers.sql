@@ -1,43 +1,31 @@
 -- =====================================================================
 -- 07_triggers.sql
--- Uit te voeren als MIVB, NA 06_views.sql, als script (F5)
+-- Uitvoeren als: MIVB, na 06_views.sql, als script (F5)
 --
--- Een trigger is code die de database vanzelf uitvoert wanneer er iets
--- met een tabel gebeurt (rij toegevoegd, gewijzigd of verwijderd).
--- We maken er twee:
---   1. trg_storing_eindtijd (op storing): vult de eindtijd in als een
---      storing opgelost wordt.
---   2. trg_favoriet_teller (op favoriete_halte): houdt per halte bij
---      bij hoeveel gebruikers ze favoriet is (halte.aantal_favorieten).
---
--- Volgorde bij een wijziging:
---   BEFORE-trigger (mag de nieuwe waarden nog aanpassen)
---   -> regels (constraints) worden gecontroleerd
---   -> rij wordt opgeslagen
---   -> AFTER-trigger (ziet de definitieve waarden)
---
--- Beide triggers lopen per rij (FOR EACH ROW) en kennen dus de oude
--- (:OLD) en nieuwe (:NEW) waarden. Een trigger zonder FOR EACH ROW loopt
--- maar één keer per opdracht en kent die waarden niet. Voor de teller
--- moeten we per rij weten over welke halte het gaat, dus dat volstaat niet.
---
--- CREATE OR REPLACE: je kan het script opnieuw draaien.
+-- Wat:    een trigger = code die de databank vanzelf uitvoert als er iets
+--         met een tabel gebeurt (rij toegevoegd, gewijzigd of verwijderd).
+--         1. trg_storing_eindtijd: vult de eindtijd in bij een opgeloste storing.
+--         2. trg_favoriet_teller:  houdt halte.aantal_favorieten bij.
+-- Leeswijzer:
+--   BEFORE ... ON tabel   loopt vóór de rij opgeslagen wordt: kan de nieuwe
+--                         waarden nog aanpassen
+--   AFTER ... ON tabel    loopt nadat de rij opgeslagen is (en de regels
+--                         gecontroleerd zijn)
+--   FOR EACH ROW          loopt per gewijzigde rij
+--   :OLD / :NEW           de waarden van die rij vóór / na de wijziging
+--   INSERTING, DELETING,  waar in de trigger: welke soort wijziging
+--   UPDATING
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- 1. Eindtijd automatisch invullen
---    Een opgeloste storing moet een eindtijd hebben (regel ck_storing_eind
---    uit 02). Dankzij deze trigger moet de beheerder enkel de status
---    aanpassen, de eindtijd komt er vanzelf bij.
---    * ACTIEF -> OPGELOST: eindtijd = nu
+-- 1. trg_storing_eindtijd: eindtijd automatisch invullen
+--    Regel ck_storing_eind (02): een opgeloste storing heeft een eindtijd.
+--    Met deze trigger past de beheerder enkel de status aan:
+--    * ACTIEF -> OPGELOST: eindtijd = nu (SYSTIMESTAMP)
 --    * OPGELOST -> ACTIEF (heropend): eindtijd weer leeg
---
---    Dit is een bedrijfsregel over twee kolommen (status en eind_tijd):
---    een uitgebreide check, samen afgedwongen door de regel en de trigger.
---    De regel weigert foute data, de trigger zorgt dat het goed komt.
---
---    Waarom BEFORE? Alleen dan kan je :NEW nog aanpassen, vóór de regel
---    gecontroleerd wordt.
+--    De regel weigert foute data, de trigger zorgt dat het vanzelf goed komt.
+--    BEFORE: enkel dan kan je :NEW nog aanpassen, vóór de regel controleert.
+--    UPDATE OF status: de trigger loopt enkel als de status gewijzigd wordt.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TRIGGER trg_storing_eindtijd
 BEFORE UPDATE OF status ON storing
@@ -54,39 +42,19 @@ END;
 /
 
 -- ---------------------------------------------------------------------
--- 2. Teller van favorieten per halte
---    Wat? halte.aantal_favorieten is een berekend veld: hetzelfde als
---      SELECT COUNT(*) FROM favoriete_halte WHERE halte_id = ...
---    In plaats van dat telkens te tellen, past deze trigger het getal aan
---    bij elke wijziging:
---      * favoriet toegevoegd  -> +1 bij die halte
---      * favoriet verwijderd  -> -1 bij die halte
---      * halte_id gewijzigd   -> -1 bij de oude, +1 bij de nieuwe halte
---
---    Waarom hier en niet op doortocht? Favorieten veranderen tijdens het
---    gebruik van de app, telkens één rij tegelijk. Doortocht verandert
---    enkel bij de import van 1,5 miljoen rijen: daar zou een trigger per
---    rij het laden net veel trager maken.
---
---    Waarom nuttig?
---      * De app kan "populaire haltes" tonen zonder te tellen.
---      * De analist ziet hoe populair een halte is via de tabel halte,
---        zonder toegang tot favoriete_halte (dat zijn persoonsgegevens:
---        wie welke halte bewaart).
---
---    Goed om te weten:
---      * Werkt ook bij ON DELETE CASCADE: wordt een gebruiker verwijderd,
---        dan verdwijnen zijn favorieten, en voor elke rij loopt de trigger.
---      * aantal = aantal + 1 gebeurt in één opdracht. Oracle vergrendelt
---        die halte even, dus twee gebruikers tegelijk kunnen geen telling
---        "verliezen".
---      * De trigger werkt met de rechten van MIVB. De app hoeft dus geen
---        UPDATE-recht op halte te hebben, en kan de teller niet zelf
---        vervalsen.
---      * Bij een ROLLBACK verdwijnt de aanpassing samen met de favoriet.
---
---    Waarom AFTER? We passen niets aan aan de favoriet zelf, we tellen
---    enkel wat echt opgeslagen is (na de controle van PK en FK).
+-- 2. trg_favoriet_teller: hoeveel gebruikers hebben deze halte als favoriet?
+--    halte.aantal_favorieten is een opgeslagen telling (denormalisatie):
+--    hetzelfde als SELECT COUNT(*) FROM favoriete_halte WHERE halte_id = ...
+--    maar dan meteen klaar om te lezen.
+--    * favoriet toegevoegd  -> +1 bij :NEW.halte_id
+--    * favoriet verwijderd  -> -1 bij :OLD.halte_id
+--    * halte_id gewijzigd   -> allebei: -1 bij de oude, +1 bij de nieuwe halte
+--    Waarom +1/-1 en geen COUNT? Een rij-trigger mag zijn eigen tabel niet
+--    lezen terwijl die wijzigt (ORA-04091), en +1 raakt maar één rij.
+--    AFTER: we tellen enkel favorieten die echt opgeslagen zijn (na PK en FK).
+--    Bij een ROLLBACK verdwijnt de +1 of -1 mee met de favoriet.
+--    De trigger werkt met de rechten van MIVB: de app kan de teller niet
+--    zelf aanpassen. Waarom de teller loont: tests/09_performantie_teller.sql
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TRIGGER trg_favoriet_teller
 AFTER INSERT OR DELETE OR UPDATE OF halte_id ON favoriete_halte
@@ -107,10 +75,10 @@ END;
 /
 
 -- ---------------------------------------------------------------------
--- 3. Teller één keer gelijkzetten
+-- 3. De teller één keer gelijkzetten
 --    De trigger telt enkel wijzigingen vanaf nu. Bestonden er al
---    favorieten voor de trigger er was, dan tellen we die hier één keer
---    echt. Na 02 en 04 zijn er geen favorieten, dan wordt alles gewoon 0.
+--    favorieten, dan tellen we die hier één keer echt met COUNT(*).
+--    Na 02 en 04 zijn er geen favorieten: alles wordt 0.
 -- ---------------------------------------------------------------------
 UPDATE halte h
 SET    h.aantal_favorieten = (SELECT COUNT(*)

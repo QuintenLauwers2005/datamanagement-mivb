@@ -1,25 +1,18 @@
 -- =====================================================================
 -- 01_staging_tabellen.sql
--- Uit te voeren als MIVB (connectie "MIVB project"), als script (F5)
+-- Uitvoeren als: MIVB (connectie "MIVB project"), als script (F5)
 --
--- De MIVB-data komt binnen als GTFS: een reeks tekstbestanden.
--- Hier maken we "wachtkamer"-tabellen (stg_...) waar die bestanden eerst
--- ruw in gekopieerd worden. Opkuisen doen we pas later, in script 04.
---
--- * Alle kolommen zijn tekst (VARCHAR2). Zo mislukt het inladen nooit
---   omdat een waarde niet past.
--- * De kolommen staan in dezelfde volgorde als in de GTFS-bestanden,
---   want SQL*Loader vult ze in op volgorde, niet op naam.
--- * agency, feed_info en shapes laden we niet in: niet nodig
---   (zie ontwerpkeuzes.md).
+-- Wat:    maakt "wachtkamer"-tabellen (stg_...). SQL*Loader (laden.ps1)
+--         kopieert de GTFS-bestanden hier ruw in. Opkuisen gebeurt pas in 04.
+-- Waarom: alle kolommen zijn tekst (VARCHAR2), dus het inladen mislukt
+--         nooit omdat een waarde niet past.
+-- Let op: de kolommen staan in dezelfde volgorde als in de GTFS-bestanden,
+--         want SQL*Loader vult ze op volgorde in, niet op naam.
 -- =====================================================================
 
--- 0. Opruimen
---    Gooit de staging-tabellen weg, zodat je het script opnieuw kan
---    draaien zonder "tabel bestaat al". PURGE: meteen weg, niet eerst
---    naar de prullenbak.
---    De allereerste keer bestaan ze nog niet. Dan geeft elke DROP een
---    foutmelding (ORA-00942). Dat is normaal: het script loopt verder.
+-- 0. Opruimen, zodat je het script opnieuw kan draaien
+--    PURGE: meteen weg, niet eerst naar de prullenbak.
+--    Eerste keer: ORA-00942 (tabel bestaat niet). Normaal, het script loopt verder.
 DROP TABLE stg_routes         PURGE;
 DROP TABLE stg_stops          PURGE;
 DROP TABLE stg_calendar       PURGE;
@@ -55,7 +48,8 @@ CREATE TABLE stg_stops (
   parent_station  VARCHAR2(50)
 );
 
--- 3. Dienstregeling: op welke weekdagen en in welke periode (calendar.txt)
+-- 3. Dienstregeling (calendar.txt)
+--    Per dienst een periode en 7 kolommen monday ... sunday met 1 of 0.
 CREATE TABLE stg_calendar (
   service_id  VARCHAR2(50),
   monday      VARCHAR2(5),
@@ -70,8 +64,7 @@ CREATE TABLE stg_calendar (
 );
 
 -- 4. Uitzonderingen: extra of geschrapte dagen (calendar_dates.txt)
---    De kolom heet in GTFS "date", maar dat woord is gereserveerd in
---    Oracle. Daarom noemen we hem hier "datum".
+--    "date" is een gereserveerd woord in Oracle, daarom heet de kolom "datum".
 CREATE TABLE stg_calendar_dates (
   service_id      VARCHAR2(50),
   datum           VARCHAR2(10),
@@ -89,8 +82,8 @@ CREATE TABLE stg_trips (
   shape_id       VARCHAR2(50)
 );
 
--- 6. Wanneer elke rit aan welke halte passeert (stop_times.txt)
---    Dit is verreweg de grootste: ongeveer 1,5 miljoen rijen.
+-- 6. Doortochten: wanneer elke rit aan welke halte stopt (stop_times.txt)
+--    Veruit de grootste: ongeveer 1,5 miljoen rijen.
 CREATE TABLE stg_stop_times (
   trip_id         VARCHAR2(50),
   arrival_time    VARCHAR2(10),
@@ -103,6 +96,7 @@ CREATE TABLE stg_stop_times (
 );
 
 -- 7. Vertalingen: Franse en Nederlandse namen (translations.txt)
+--    Een vertaling hangt aan de tekst zelf (field_value), niet aan een id.
 CREATE TABLE stg_translations (
   table_name   VARCHAR2(50),
   field_name   VARCHAR2(50),

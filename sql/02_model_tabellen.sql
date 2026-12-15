@@ -1,29 +1,27 @@
 -- =====================================================================
 -- 02_model_tabellen.sql
--- Uit te voeren als MIVB (connectie "MIVB project"), als script (F5)
+-- Uitvoeren als: MIVB (connectie "MIVB project"), als script (F5)
 --
--- Hier bouwen we het eigenlijke datamodel (zie docs/datamodel.md):
--- de nette tabellen waar de app en de analist mee werken, met de juiste
--- datatypes en regels die verhinderen dat er onzin in komt.
+-- Wat:    het eigenlijke datamodel (zie docs/datamodel.md): de tabellen
+--         met de juiste datatypes en regels (constraints).
+-- Let op: verwijdert eerst alle tabellen. Draai daarna opnieuw
+--         04 -> 05 -> 06 -> 07 -> 09.
 --
--- * Sleutels: we gebruiken gewoon de GTFS-codes (bv. halte 0089).
---   Enkel gebruiker en storing krijgen een volgnummer
---   (een IDENTITY-kolom, zie deel 2).
--- * Elke regel (constraint) krijgt een naam: pk_, fk_, uk_, ck_, nn_.
---   Zo zie je in een foutmelding meteen welke regel er misloopt.
--- * Oracle maakt zelf een index voor primaire en unieke sleutels, maar
---   niet voor foreign keys. Die voegen we toe in 05_indexen.sql.
+-- Leeswijzer constraints (elke regel heeft een naam, zo zie je in een
+-- foutmelding meteen welke regel misloopt):
+--   pk_  PRIMARY KEY   uniek en verplicht: identificeert de rij
+--   fk_  FOREIGN KEY   moet verwijzen naar een bestaande rij in een andere tabel
+--   uk_  UNIQUE        geen dubbels
+--   ck_  CHECK         voorwaarde die altijd waar moet zijn
+--   nn_  NOT NULL      verplicht in te vullen
+--   ON DELETE CASCADE  verdwijnt de ouder, dan gaan deze rijen mee
 -- =====================================================================
 
--- 0. Opruimen
---    Eerst alles weg, zodat je het script opnieuw kan draaien.
---    * De materialized view uit 06 hangt van deze tabellen af, dus die
---      gaat eerst weg. 06 maakt ze opnieuw.
---    * CASCADE CONSTRAINTS ruimt de foreign keys mee op, dus de volgorde
---      maakt niet uit. PURGE: meteen weg, niet eerst naar de prullenbak.
---    * De allereerste keer bestaat er nog niets. Dan geeft elke DROP een
---      foutmelding (ORA-12003 of ORA-00942). Dat is normaal: het script
---      loopt gewoon verder.
+-- 0. Opruimen, zodat je het script opnieuw kan draaien
+--    * Eerst de materialized view uit 06: die hangt van deze tabellen af.
+--    * CASCADE CONSTRAINTS ruimt de foreign keys mee op: volgorde maakt niet uit.
+--    * PURGE: meteen weg, niet eerst naar de prullenbak.
+--    Eerste keer: ORA-12003 / ORA-00942 (bestaat niet). Normaal, het script loopt verder.
 DROP MATERIALIZED VIEW mv_actieve_dienst;
 DROP TABLE storing                     CASCADE CONSTRAINTS PURGE;
 DROP TABLE favoriete_halte             CASCADE CONSTRAINTS PURGE;
@@ -38,10 +36,11 @@ DROP TABLE lijn                        CASCADE CONSTRAINTS PURGE;
 DROP TABLE vervoerstype                CASCADE CONSTRAINTS PURGE;
 
 -- ---------------------------------------------------------------------
--- Deel 1: tabellen die gevuld worden met GTFS-data
+-- Deel 1: tabellen voor de GTFS-data
+-- Sleutel = de code uit GTFS zelf (bv. halte 0089).
 -- ---------------------------------------------------------------------
 
--- 1. Vervoerstype: Tram, Metro of Bus
+-- 1. Vervoerstype: 0 = Tram, 1 = Metro, 3 = Bus
 CREATE TABLE vervoerstype (
   type_id  NUMBER(2)    CONSTRAINT pk_vervoerstype PRIMARY KEY,
   naam     VARCHAR2(20) CONSTRAINT nn_vervoerstype_naam NOT NULL,
@@ -49,7 +48,7 @@ CREATE TABLE vervoerstype (
 );
 
 -- 2. Lijn: elke tram-, metro- of buslijn
---    Kleuren moeten een geldige hexcode van 6 tekens zijn (bv. FF0000).
+--    REGEXP_LIKE(kleur, '^[0-9A-Fa-f]{6}$'): precies 6 hextekens (bv. FF0000).
 CREATE TABLE lijn (
   lijn_id        VARCHAR2(10)  CONSTRAINT pk_lijn PRIMARY KEY,
   korte_naam     VARCHAR2(10)  CONSTRAINT nn_lijn_korte_naam NOT NULL,
@@ -64,8 +63,8 @@ CREATE TABLE lijn (
 );
 
 -- 3. Dienstregeling: in welke periode een dienst rijdt
---    Een dienst (service) is een groep ritten die op dezelfde dagen rijden,
---    bv. "weekdagdienst". De einddatum mag niet voor de startdatum liggen.
+--    Een dienst (service) = een groep ritten die op dezelfde dagen rijden.
+--    ck_dr_periode: de einddatum ligt niet voor de startdatum.
 CREATE TABLE dienstregeling (
   service_id  VARCHAR2(10) CONSTRAINT pk_dienstregeling PRIMARY KEY,
   startdatum  DATE         NOT NULL,
@@ -74,14 +73,11 @@ CREATE TABLE dienstregeling (
 );
 
 -- 4. Dienstregeling_dag: op welke weekdagen een dienst rijdt
---    Eén rij per weekdag waarop er gereden wordt: 0 = maandag ... 6 = zondag.
+--    Eén rij per dag waarop er gereden wordt: 0 = maandag ... 6 = zondag.
 --    Een weekdagdienst heeft dus 5 rijen, een zondagsdienst 1.
---    Waarom niet 7 kolommen maandag ... zondag met 0 of 1, zoals in GTFS?
---    * Zeven kolommen van hetzelfde soort is een herhalende groep: dat is
---      niet genormaliseerd.
---    * Met een rij per dag kan 06_views.sql gewoon joinen op het nummer van
---      de weekdag. Geen DECODE nodig om de juiste kolom te kiezen.
---    Verdwijnt de dienstregeling, dan gaan haar dagen mee (ON DELETE CASCADE).
+--    PK (service_id, weekdag): elke dag maar één keer per dienst.
+--    Waarom geen 7 kolommen met 0/1 zoals GTFS? Dat is een herhalende
+--    groep. Zo kan 06 gewoon joinen op het nummer van de weekdag.
 CREATE TABLE dienstregeling_dag (
   service_id  VARCHAR2(10),
   weekdag     NUMBER(1),
@@ -92,9 +88,7 @@ CREATE TABLE dienstregeling_dag (
 );
 
 -- 5. Uitzonderingen op de dienstregeling (bv. feestdagen)
---    Type 1 = extra dag, type 2 = geschrapte dag.
---    Een uitzondering hoort altijd bij een dienstregeling. Verdwijnt die,
---    dan gaan de uitzonderingen mee (ON DELETE CASCADE).
+--    uitzonderingstype: 1 = extra dag, 2 = geschrapte dag.
 CREATE TABLE dienstregeling_uitzondering (
   service_id         VARCHAR2(10),
   datum              DATE,
@@ -106,16 +100,12 @@ CREATE TABLE dienstregeling_uitzondering (
 );
 
 -- 6. Halte: haltes, perrons en stations
---    * halte_id is tekst, anders verdwijnt de voorloopnul (0089 -> 89).
---    * station_id verwijst naar een andere halte: een perron hoort bij
---      een station, en dat station staat ook in deze tabel.
---    * locatietype (GTFS): 0 = halte/perron, 1 = station, 2 = ingang,
+--    * halte_id is tekst: als getal verdwijnt de voorloopnul (0089 -> 89).
+--    * fk_halte_station verwijst naar dezelfde tabel: een perron hoort
+--      bij een station, en dat station is ook een halte.
+--    * locatietype: 0 = halte/perron, 1 = station, 2 = ingang,
 --      3 = knooppunt, 4 = instapzone.
---    * Coördinaten moeten binnen de geldige grenzen liggen.
---    * aantal_favorieten: bij hoeveel gebruikers deze halte favoriet is.
---      Dat is een berekend veld: je zou het ook telkens kunnen tellen in
---      favoriete_halte. Een trigger (07_triggers.sql) houdt het bij, zodat
---      het altijd klopt zonder te tellen. Het mag nooit negatief zijn.
+--    * aantal_favorieten: wordt bijgehouden door de trigger in 07.
 CREATE TABLE halte (
   halte_id      VARCHAR2(10)  CONSTRAINT pk_halte PRIMARY KEY,
   naam_fr       VARCHAR2(100) CONSTRAINT nn_halte_naam_fr NOT NULL,
@@ -144,12 +134,11 @@ CREATE TABLE rit (
   CONSTRAINT ck_rit_richting       CHECK (richting IN (0, 1))
 );
 
--- 8. Doortocht: wanneer een rit aan een halte passeert
---    De grootste tabel (ongeveer 1,56 miljoen rijen).
---    Tijden staan in seconden sinds middernacht. GTFS kent tijden zoals
---    27:58 (een nachtrit die nog bij de vorige dag hoort). Een DATE kan
---    dat niet aan, een getal wel: 27:58 = 100 680 seconden.
---    Vertrek mag niet voor aankomst liggen.
+-- 8. Doortocht: wanneer een rit aan een halte stopt (± 1,56 miljoen rijen)
+--    * PK (rit_id, volgnummer): de hoeveelste halte van die rit.
+--    * Tijden in seconden sinds middernacht. GTFS kent 27:58 (nachtrit van
+--      de vorige dag); een DATE kan dat niet, een getal wel (= 100680 s).
+--    * ck_doortocht_tijd: vertrek ligt niet voor aankomst.
 CREATE TABLE doortocht (
   rit_id        VARCHAR2(20),
   volgnummer    NUMBER(3),
@@ -163,27 +152,16 @@ CREATE TABLE doortocht (
 );
 
 -- ---------------------------------------------------------------------
--- Deel 2: eigen tabellen van de reisinfo-app
--- Deze data komt niet uit GTFS, dus er is geen code die we als sleutel
--- kunnen gebruiken. Daarom krijgt elke rij een volgnummer.
---
--- Dat volgnummer is een IDENTITY-kolom: Oracle nummert zelf 1, 2, 3, ...
--- Je hoeft het id dus nooit mee te geven bij een INSERT.
---
--- GENERATED ALWAYS (en niet BY DEFAULT): Oracle kiest het id ALTIJD zelf.
--- Probeer je toch een id mee te geven, dan krijg je een fout (ORA-32795).
--- Waarom? Met BY DEFAULT mag je wel zelf een id kiezen. Kies je bv. 5,
--- dan botst dat later als Oracle zelf aan 5 komt (ORA-00001). Wij hebben
--- nooit een reden om zelf een id te kiezen, dus sluiten we dat uit.
---
--- Achter de schermen maakt Oracle per identity-kolom een eigen teller
--- (te zien in USER_TAB_IDENTITY_COLS). Die verdwijnt mee met de tabel.
--- Er kunnen gaten in de nummering zitten (bv. na een ROLLBACK of een
--- herstart). Geen probleem: een id moet uniek zijn, niet mooi op rij.
+-- Deel 2: eigen tabellen van de app
+-- Hier bestaat geen code, dus krijgt elke rij een volgnummer:
+--   GENERATED ALWAYS AS IDENTITY  Oracle nummert zelf 1, 2, 3, ...
+--   ALWAYS: zelf een id meegeven mag niet (ORA-32795). Zo kan een
+--           zelfgekozen id later niet botsen met een nummer van Oracle.
+-- Gaten in de nummering (na een ROLLBACK) zijn geen probleem.
 -- ---------------------------------------------------------------------
 
 -- 9. Gebruiker van de app
---    E-mail is verplicht, uniek en moet op een e-mailadres lijken.
+--    ck_gebruiker_email: LIKE '_%@_%._%' = iets @ iets . iets
 CREATE TABLE gebruiker (
   gebruiker_id   NUMBER(10)    GENERATED ALWAYS AS IDENTITY
                                CONSTRAINT pk_gebruiker PRIMARY KEY,
@@ -194,12 +172,9 @@ CREATE TABLE gebruiker (
   CONSTRAINT ck_gebruiker_email CHECK (email LIKE '_%@_%._%')
 );
 
--- 10. Favoriete haltes van een gebruiker
---    Koppeltabel: een gebruiker heeft meerdere favorieten, een halte kan
---    bij meerdere gebruikers favoriet zijn. Wordt een gebruiker verwijderd,
---    dan gaan zijn favorieten mee (ON DELETE CASCADE).
---    Elke toegevoegde of verwijderde favoriet past halte.aantal_favorieten
---    aan, via een trigger (07_triggers.sql).
+-- 10. Favoriete haltes: koppeltabel tussen gebruiker en halte (veel-op-veel)
+--     PK (gebruiker_id, halte_id): dezelfde favoriet kan maar één keer.
+--     CASCADE: verdwijnt de gebruiker, dan ook zijn favorieten.
 CREATE TABLE favoriete_halte (
   gebruiker_id   NUMBER(10),
   halte_id       VARCHAR2(10),
@@ -211,10 +186,11 @@ CREATE TABLE favoriete_halte (
 );
 
 -- 11. Storing: een melding van een beheerder
---     * Gaat over een lijn, een halte of allebei (minstens één van de twee).
---     * Status is ACTIEF of OPGELOST.
---     * Actief = nog geen eindtijd. Opgelost = wel een eindtijd, en die
---       ligt niet voor de starttijd.
+--     * ck_storing_doel:   over een lijn, een halte of allebei.
+--     * ck_storing_status: ACTIEF of OPGELOST.
+--     * ck_storing_eind:   actief = geen eindtijd; opgelost = wel een
+--                          eindtijd, niet voor de starttijd.
+--                          De trigger in 07 vult die eindtijd zelf in.
 CREATE TABLE storing (
   storing_id    NUMBER(10)    GENERATED ALWAYS AS IDENTITY
                               CONSTRAINT pk_storing PRIMARY KEY,
@@ -233,11 +209,8 @@ CREATE TABLE storing (
     OR (status = 'OPGELOST' AND eind_tijd IS NOT NULL AND eind_tijd >= start_tijd))
 );
 
--- ---------------------------------------------------------------------
--- 12. Beschrijvingen in de database zelf
---     Zo kan iemand anders later opzoeken wat een tabel of kolom betekent
---     (via USER_TAB_COMMENTS en USER_COL_COMMENTS).
--- ---------------------------------------------------------------------
+-- 12. Beschrijvingen in de databank zelf
+--     Op te zoeken via USER_TAB_COMMENTS en USER_COL_COMMENTS.
 COMMENT ON TABLE  lijn            IS 'Tram-, metro- en buslijnen van de MIVB (GTFS routes)';
 COMMENT ON TABLE  halte           IS 'Haltes, perrons en stations (GTFS stops + vertalingen)';
 COMMENT ON TABLE  rit             IS 'Een individuele rit van een lijn (GTFS trips)';

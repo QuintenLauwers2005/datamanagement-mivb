@@ -1,75 +1,51 @@
 -- =====================================================================
 -- 06_views.sql
--- Uit te voeren als MIVB, NA 05_indexen.sql, als script (F5)
+-- Uitvoeren als: MIVB, na 05_indexen.sql, als script (F5)
 --
--- Een view is een opgeslagen query die je kan gebruiken alsof het een
--- tabel is. Er zit geen eigen data in: bij elke opvraging wordt de query
--- gewoon uitgevoerd.
---
--- Waarom views?
--- * Eenvoud: de app hoeft niet te weten hoe dienstregelingen,
---   uitzonderingen en seconden sinds middernacht werken.
--- * Beveiliging: in 09_grants.sql krijgen gebruikers rechten op de views,
---   niet op de tabellen. Zo zien ze enkel wat ze mogen zien.
---
--- CREATE OR REPLACE: je kan het script opnieuw draaien.
--- WITH READ ONLY: via deze views kan niemand data wijzigen.
---
--- Eén uitzondering: mv_actieve_dienst is een MATERIALIZED view. Die
--- bewaart haar resultaat wel, zie deel 1.
+-- Wat:    een view = een opgeslagen query die je gebruikt alsof het een
+--         tabel is. Er zit geen eigen data in: bij elke opvraging wordt
+--         de query opnieuw uitgevoerd.
+-- Waarom: * eenvoud: de app hoeft niet te weten hoe dienstregelingen,
+--           uitzonderingen en seconden sinds middernacht werken;
+--         * beveiliging: gebruikers krijgen rechten op de views (09), niet
+--           op de tabellen.
+-- Leeswijzer:
+--   CREATE OR REPLACE  het script mag opnieuw draaien
+--   WITH READ ONLY     via de view kan niemand iets wijzigen
+--   MATERIALIZED VIEW  uitzondering: bewaart haar resultaat wel (deel 1)
 -- =====================================================================
 
--- ---------------------------------------------------------------------
--- 0. Opruimen
---    Een materialized view kent geen CREATE OR REPLACE, dus eerst weg.
---    Na 02 bestaat ze niet meer (02 ruimt ze op). Dan geeft deze regel een
---    foutmelding (ORA-12003). Dat is normaal: het script loopt verder.
--- ---------------------------------------------------------------------
+-- 0. Opruimen: een materialized view kent geen CREATE OR REPLACE
+--    Na 02 bestaat ze niet meer: ORA-12003. Normaal, het script loopt verder.
 DROP MATERIALIZED VIEW mv_actieve_dienst;
 
 -- ---------------------------------------------------------------------
--- 1. mv_actieve_dienst: welke dienstregeling rijdt op welke dag?
---    GTFS zegt dat nogal omslachtig: "rijdt op weekdagen van datum A tot
---    B, behalve op die dag, en ook nog op die andere dag". Dit maakt
---    daar een simpele lijst van: (datum, service_id).
+-- 1. mv_actieve_dienst: welke dienst rijdt op welke datum?
+--    Resultaat: een lijst (datum, service_id), ± 2.100 rijen.
 --
 --    De query in stappen (WITH geeft elke stap een naam):
---    * periode: de eerste en de laatste dag van de dienstregeling.
---    * dagen: één rij per dag in die periode. CONNECT BY LEVEL herhaalt
---      een rij tot er genoeg zijn; LEVEL telt mee: 1, 2, 3, ...
---      eerste + LEVEL - 1 geeft dan elke datum (16/03, 17/03, ...).
---    * Daarna: welke diensten rijden op die dag?
---      - de datum ligt in de periode van de dienst;
---      - de weekdag staat in dienstregeling_dag.
---        datum - TRUNC(datum, 'IW') geeft 0 voor maandag tot 6 voor zondag
---        ('IW' = ISO-week, begint altijd op maandag);
---      - en de dag is niet geschrapt (geen uitzondering van type 2).
---    * Tweede deel: de extra dagen (uitzondering van type 1).
---    * UNION (en niet UNION ALL) haalt dubbels weg, voor als een dag
---      zowel gewoon als extra vermeld staat.
+--    * periode: de eerste en de laatste dag van alle dienstregelingen.
+--    * dagen:   één rij per dag in die periode.
+--               CONNECT BY LEVEL <= n herhaalt een rij n keer, en LEVEL
+--               telt mee: 1, 2, 3 ... Dus eerste + LEVEL - 1 = elke datum.
+--    * Deel 1 van de UNION: de gewone dagen. Een dienst rijdt op een datum als
+--      - de datum in zijn periode ligt (BETWEEN);
+--      - die weekdag in dienstregeling_dag staat. datum - TRUNC(datum, 'IW')
+--        geeft 0 (maandag) tot 6 (zondag); 'IW' = ISO-week, begint op maandag;
+--      - de dag niet geschrapt is (NOT EXISTS uitzondering van type 2).
+--    * Deel 2 van de UNION: de extra dagen (uitzondering van type 1).
+--    * UNION (niet UNION ALL) haalt dubbels weg.
 --
---    Waarom een MATERIALIZED view?
---    Vroeger was dit een gewone view. Die rekende bij elke vraag van de
---    app alles opnieuw uit. In die versie stonden de weekdagen nog in 7
---    kolommen en koos een DECODE de juiste kolom. Oracle schatte het
---    aantal diensten daardoor fout (3 of 13 in plaats van 75), en koos
---    een slecht plan: soms zonder de kernindex, soms met de kernindex
---    maar zonder STOPKEY (zie docs/ontwerpkeuzes.md).
---    Een materialized view bewaart het resultaat (± 2.000 rijen) in een
---    echte tabel. Daarop heeft Oracle echte statistieken, en hoeft hij
---    niets meer uit te rekenen.
---
---    * BUILD IMMEDIATE: meteen vullen bij het aanmaken.
---    * REFRESH COMPLETE: bij verversen alles opnieuw uitrekenen. Een
---      FAST (enkel de wijzigingen) refresh kan niet: de query heeft
---      UNION, CONNECT BY en NOT EXISTS (getest met EXPLAIN_MVIEW in
---      tests/10_performantie_mv.sql). Alles opnieuw duurt 0,14 à 0,24 s.
---    * ON DEMAND: enkel verversen als wij het vragen. De dienstregeling
---      verandert enkel bij een import, dus 04_transformatie.sql ververst
---      ze op het einde. ON COMMIT is niet nodig: buiten de import
---      verandert er niets.
---    * Let op: Oracle houdt voor deze MV niet bij of ze verouderd is
---      (staleness UNKNOWN). Verversen moet dus echt in het importscript.
+--    Waarom MATERIALIZED? Het resultaat wordt bewaard in een echte tabel.
+--    Oracle rekent het niet bij elke vraag opnieuw uit en heeft er echte
+--    statistieken op, dus schat hij het aantal diensten juist
+--    (zie docs/ontwerpkeuzes.md en tests/10_performantie_mv.sql).
+--    * BUILD IMMEDIATE   meteen vullen.
+--    * REFRESH COMPLETE  bij verversen alles opnieuw uitrekenen (± 0,2 s).
+--                        FAST (enkel de wijzigingen) kan niet met CONNECT BY
+--                        en NOT EXISTS.
+--    * ON DEMAND         enkel verversen als wij het vragen: 04 doet dat na
+--                        elke import. Oracle waarschuwt niet als je het vergeet.
 -- ---------------------------------------------------------------------
 CREATE MATERIALIZED VIEW mv_actieve_dienst
 BUILD IMMEDIATE
@@ -100,41 +76,38 @@ FROM   dienstregeling_uitzondering u
 WHERE  u.uitzonderingstype = 1;
 
 -- Unieke index op (datum, service_id)
--- * Elke dienst mag maar één keer per dag voorkomen: de index bewaakt dat.
--- * De app zoekt altijd op één datum: met datum vooraan vindt Oracle
---   meteen de diensten van die dag.
+-- * Elke dienst maar één keer per dag.
+-- * De app zoekt altijd op één datum: met datum vooraan vindt Oracle die snel.
 CREATE UNIQUE INDEX uk_mv_actieve_dienst ON mv_actieve_dienst (datum, service_id);
 
--- Statistieken: daar draait het net om. Nu weet Oracle hoeveel diensten
--- er per dag rijden.
+-- Statistieken: nu weet Oracle hoeveel diensten er per dag rijden.
 EXEC DBMS_STATS.GATHER_TABLE_STATS(USER, 'MV_ACTIEVE_DIENST');
 
--- v_actieve_dienst blijft bestaan als gewone view op de materialized
--- view. Zo blijven de rechten van de analist (09) en test 05 werken.
+-- v_actieve_dienst: een dunne view op de materialized view.
+-- Bestaat nog zodat de rechten van de analist (09) en test 05 blijven werken.
 CREATE OR REPLACE VIEW v_actieve_dienst AS
 SELECT datum, service_id
 FROM   mv_actieve_dienst
 WITH READ ONLY;
 
 -- ---------------------------------------------------------------------
--- 2. v_vertrekken: alle vertrekken per halte en per dag
---    De hoofdview van de app: lijn, vervoerstype, kleur, bestemming en
---    haltenaam in FR en NL.
+-- 2. v_vertrekken: alle vertrekken per halte en per dag (hoofdview van de app)
+--    * JOINs: doortocht -> rit -> lijn -> vervoerstype, de halte, en de
+--      dagen waarop de dienst van de rit rijdt (mv_actieve_dienst).
+--    * COALESCE(naam_nl, naam_fr): geen Nederlandse naam? Dan de Franse.
+--    * vertrektijd_gtfs: de tijd als tekst, bv. 27:58.
+--        TRUNC(sec / 3600)          = uren
+--        MOD(TRUNC(sec / 60), 60)   = minuten (rest na de volle uren)
+--        LPAD(..., 2, '0')          = altijd 2 cijfers (8 -> 08)
+--    * vertrekmoment = dienstdag + seconden / 86400 (een dag = 86400 s).
+--      Zo wordt "27:58 op 18/03" netjes "19/03 om 03:58".
+--    * WHERE EXISTS: enkel als er nog een halte verderop in de rit is
+--      (volgnummer groter). De eindhalte is een aankomst, geen vertrek.
 --
---    * vertrektijd_gtfs: de tijd zoals in GTFS, bv. 27:58.
---    * vertrekmoment: het echte tijdstip. dienstdag + seconden/86400
---      maakt van "27:58 op 18/03" netjes "19/03 om 03:58".
---    * halte_naam_nl: valt terug op de Franse naam als er geen NL is.
---    * De laatste halte van een rit telt niet mee: daar kan je niet meer
---      opstappen. De controle ("is er nog een halte verderop in deze
---      rit?") gebruikt de primaire sleutel en is dus snel.
---
---    Zo gebruikt de app hem:
+--    Zo gebruikt de app hem (dat past precies op de kernindex uit 05):
 --      SELECT * FROM v_vertrekken
 --      WHERE  dienstdag = :datum AND halte_id = :halte AND vertrek_sec >= :nu
 --      ORDER  BY vertrek_sec FETCH FIRST 10 ROWS ONLY;
---    Dat gebruikt precies de index idx_doortocht_halte_vertrek uit 05.
---    De actieve diensten komen uit de materialized view (deel 1).
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_vertrekken AS
 SELECT a.datum                                   AS dienstdag,
@@ -168,14 +141,10 @@ WITH READ ONLY;
 -- ---------------------------------------------------------------------
 -- 3. v_ritten_per_lijn_per_uur: rapport voor de analist
 --    Hoeveel ritten vertrekken er per lijn, per dag en per uur?
---
---    * Het vertrekuur van een rit = zijn vroegste vertrek.
---    * Het uur kan 24 tot 27 zijn: nachtritten die nog bij de vorige dag
---      horen.
---    * Telt over 1,5 miljoen doortochten, dus duurt een paar seconden.
---      Voor een rapport is dat oké. Moet het sneller, dan kan een
---      materialized view: die bewaart het resultaat en wordt enkel
---      ververst na een nieuwe import.
+--    * Subquery s: per rit het vroegste vertrek = het startuur van de rit.
+--    * TRUNC(start_sec / 3600) = het uur. Kan 24 tot 27 zijn (nachtritten).
+--    * GROUP BY + COUNT(*): tel de ritten per dag, lijn en uur.
+--    Telt over 1,5 miljoen doortochten: een paar seconden, oké voor een rapport.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_ritten_per_lijn_per_uur AS
 SELECT a.datum                          AS dienstdag,
@@ -195,11 +164,10 @@ GROUP  BY a.datum, l.lijn_id, l.korte_naam, vt.naam, TRUNC(s.start_sec / 3600)
 WITH READ ONLY;
 
 -- ---------------------------------------------------------------------
--- 4. v_actieve_storingen: lopende storingen
---    Toont enkel storingen die nog ACTIEF zijn, met de leesbare lijn- en
---    haltenaam erbij. Opgeloste storingen blijven verborgen.
---    LEFT JOIN, want een storing kan over enkel een lijn of enkel een
---    halte gaan.
+-- 4. v_actieve_storingen: lopende storingen met leesbare namen
+--    * WHERE status = 'ACTIEF': opgeloste storingen blijven verborgen.
+--    * LEFT JOIN: een storing gaat soms enkel over een lijn of enkel over
+--      een halte. Met een gewone JOIN zou ze dan wegvallen.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_actieve_storingen AS
 SELECT s.storing_id,
@@ -216,8 +184,7 @@ LEFT JOIN halte h ON h.halte_id = s.halte_id
 WHERE  s.status = 'ACTIEF'
 WITH READ ONLY;
 
--- 5. Beschrijvingen in de database zelf, zodat je later kan opzoeken
---    waarvoor elke view dient.
+-- 5. Beschrijvingen in de databank zelf (USER_TAB_COMMENTS, USER_MVIEW_COMMENTS)
 COMMENT ON MATERIALIZED VIEW mv_actieve_dienst IS 'Welke dienstregelingen rijden op welke datum (calendar + calendar_dates uitgerekend); ververst door 04_transformatie.sql';
 COMMENT ON TABLE v_actieve_dienst          IS 'Welke dienstregelingen rijden op welke datum (leest uit mv_actieve_dienst)';
 COMMENT ON TABLE v_vertrekken              IS 'Alle vertrekken per halte en dienstdag, met lijn, bestemming en echt vertrekmoment';

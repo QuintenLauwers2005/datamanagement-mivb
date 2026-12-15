@@ -1,25 +1,17 @@
 -- =====================================================================
 -- 08_controle_identity_recht.sql
--- Uit te voeren met de connectie "Lokaal MIVB" (= SYSTEM), als script (F5)
+-- Uitvoeren als: SYSTEM (connectie "Lokaal MIVB"), als script (F5)
 --
--- De vraag: heb je het recht CREATE SEQUENCE nodig om een tabel met een
--- IDENTITY-kolom te maken? Oracle maakt achter de schermen een sequence
--- voor die kolom, dus het zou kunnen. De documentatie van CREATE TABLE
--- noemt bij de vereisten enkel CREATE TABLE.
---
--- In plaats van te gokken, testen we het met twee tijdelijke gebruikers.
--- Zo blijft MIVB zelf onaangeroerd.
---   TEST_ZONDER_SEQ: CREATE SESSION + CREATE TABLE
---   TEST_MET_SEQ:    CREATE SESSION + CREATE TABLE + CREATE SEQUENCE
--- Beide proberen dezelfde tabel met een identity-kolom te maken.
---
--- Resultaat (Oracle 21c XE): zonder CREATE SEQUENCE -> ORA-01031,
--- met CREATE SEQUENCE -> "Table T_IDENTITY created". Het recht is dus
--- WEL nodig, ook al staat dat niet bij de vereisten in de documentatie.
---
--- Er wordt geen wachtwoord gevraagd: de worksheet is al SYSTEM, en de
--- testgebruikers hebben een vast wachtwoord. Opruimen doe je na afloop
--- met deel 3 (zie onderaan).
+-- Vraag:  heb je CREATE SEQUENCE nodig om een tabel met een IDENTITY-kolom
+--         te maken? Oracle maakt er achter de schermen een sequence voor,
+--         maar de documentatie noemt enkel CREATE TABLE.
+-- Hoe:    twee tijdelijke gebruikers (MIVB blijft onaangeroerd) maken
+--         dezelfde tabel:
+--           TEST_ZONDER_SEQ: CREATE SESSION + CREATE TABLE
+--           TEST_MET_SEQ:    CREATE SESSION + CREATE TABLE + CREATE SEQUENCE
+-- Resultaat (Oracle 21c XE): zonder -> ORA-01031, met -> "Table T_IDENTITY
+--         created". Het recht is dus WEL nodig (daarom staat het in 00).
+-- Opruimen: deel 3 onderaan, na afloop apart uitvoeren.
 -- =====================================================================
 
 SET ECHO ON
@@ -29,7 +21,9 @@ DEFINE db = "localhost:1521/XEPDB1"
 
 -- =====================================================================
 -- 0. Veiligheidscheck: zijn we echt SYSTEM?
---    Zo niet (verkeerde connectie gekozen), dan stopt het script meteen.
+--    WHENEVER SQLERROR EXIT: bij een fout stopt het script.
+--    RAISE_APPLICATION_ERROR geeft een eigen fout als USER niet SYSTEM is.
+--    Daarna terug op CONTINUE: verwachte fouten mogen het script niet stoppen.
 -- =====================================================================
 WHENEVER SQLERROR EXIT
 BEGIN
@@ -43,8 +37,8 @@ WHENEVER SQLERROR CONTINUE
 
 -- =====================================================================
 -- 1. Als SYSTEM: twee testgebruikers aanmaken
---    Bestaan ze nog van een vorige keer, dan gooien we ze eerst weg
---    (-1918 = gebruiker bestaat niet, die fout negeren we).
+--    De lus zoekt in ALL_USERS of ze nog bestaan van een vorige keer,
+--    en verwijdert ze dan eerst.
 -- =====================================================================
 PROMPT
 PROMPT ===== 1. Testgebruikers aanmaken (als SYSTEM) =====
@@ -64,9 +58,9 @@ GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE TO test_met_seq;
 
 -- =====================================================================
 -- 2a. ZONDER CREATE SEQUENCE
---     Lukt de CREATE TABLE? Dan is het recht niet nodig.
---     Krijg je ORA-01031 (insufficient privileges)? Dan wel.
 --     USER_SYS_PRIVS toont welke rechten de gebruiker echt heeft.
+--     Verwacht: ORA-01031 (insufficient privileges) bij de CREATE TABLE.
+--     Daardoor geven de INSERT en SELECT erna ook een fout: de tabel bestaat niet.
 -- =====================================================================
 PROMPT
 PROMPT ===== 2a. Zonder CREATE SEQUENCE =====
@@ -88,6 +82,7 @@ ROLLBACK;
 
 -- =====================================================================
 -- 2b. MET CREATE SEQUENCE (ter vergelijking)
+--     Verwacht: Table T_IDENTITY created.
 -- =====================================================================
 PROMPT
 PROMPT ===== 2b. Met CREATE SEQUENCE =====
@@ -104,12 +99,9 @@ DISCONNECT
 
 -- =====================================================================
 -- 3. Opruimen (na afloop)
---    Na de DISCONNECT is het script niet meer verbonden, dus tijdens de
---    run geven deze twee regels "SP2-0640: Not connected". Dat is normaal.
---    Selecteer ze daarna en voer ze apart uit met de connectie
---    Lokaal MIVB (Ctrl+Enter).
---    Vergeet je dit, geen probleem: deel 1 ruimt ze ook op bij een
---    volgende run.
+--    Tijdens de run: "SP2-0640: Not connected" (na DISCONNECT). Normaal.
+--    Selecteer deze twee regels daarna en voer ze apart uit met
+--    Lokaal MIVB (Ctrl+Enter). Vergeten? Deel 1 ruimt ze ook op.
 -- =====================================================================
 DROP USER test_zonder_seq CASCADE;
 DROP USER test_met_seq CASCADE;
